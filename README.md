@@ -48,7 +48,9 @@ Use macOS 14 or later on a Mac with Apple silicon or an Intel processor. Install
 
 On pace. reads session logs on your Mac for tokens, cache hits, sessions, and activity. It requests quota readings through your installed CLI tools and their existing sign-ins. The app keeps no separate copy of your credentials. It refreshes quota readings every minute and dims the last reading after five minutes without a fresh one.
 
-API values are estimates in euros based on the published rates and exchange rate in `StandardTokenRates.swift`. If the app can price only some of the logged tokens, it labels the estimate as partial.
+API values estimate the cost of logged text tokens at standard API rates in euros. On pace. checks the public [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) when it starts or wakes and every 24 hours while running. Only the price list is downloaded. Session logs stay on your Mac.
+
+The app starts with built-in prices and saves downloaded rates locally for offline use. The first known price for a new model also applies to its earlier sessions. Changes to known prices apply from the time the app observes them. History labels an estimate as partial when some usage has no known price. The USD-to-EUR conversion uses the reference rate in `StandardTokenRates.swift`.
 
 The Claude Code quota reader uses the CLI's internal `get_usage` command. A CLI update can change its behavior. Codex quota windows depend on what your account reports.
 

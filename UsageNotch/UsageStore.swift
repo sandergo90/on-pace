@@ -7,6 +7,7 @@ final class UsageStore {
     private var states: [Provider: UsageState] = [:]
     private(set) var compactQuotaResets: [Provider: Date] = [:]
     private(set) var history: LocalUsageSnapshot?
+    private let priceStore = TokenPriceStore()
     private let historyReader = LocalUsageReader()
     private(set) var isRefreshing = false
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -27,6 +28,9 @@ final class UsageStore {
 
     func refresh() {
         refreshHistory()
+        Task {
+            if await priceStore.refreshIfDue() { logsChanged() }
+        }
         guard refreshTask == nil else { return }
         isRefreshing = true
         refreshTask = Task { [weak self] in
@@ -82,7 +86,7 @@ final class UsageStore {
             guard let self else { return }
             repeat {
                 logsChangedDuringRead = false
-                history = await historyReader.read()
+                history = await historyReader.read(prices: priceStore.current())
                 if logsChangedDuringRead { try? await Task.sleep(for: .seconds(2)) }
             } while logsChangedDuringRead
             historyTask = nil
