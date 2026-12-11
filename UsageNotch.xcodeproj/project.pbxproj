@@ -14,6 +14,7 @@
 		372B19C8197D1B49EBBFFECB /* UsageHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686D07570B90FA5FE331C800 /* UsageHistoryView.swift */; };
 		47407C30AF754CCDA9DC4A5A /* CLIConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FE716A196E406A21226F6F1 /* CLIConnection.swift */; };
 		4A594FABC25986691A12023A /* QuotaSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBAC56EF1062CC2A11C7D591 /* QuotaSources.swift */; };
+		5BD036A8C2730D83E3851F50 /* TokenPriceCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6461703ED78B6A50ECABFC04 /* TokenPriceCatalog.swift */; };
 		74D5B72964F982079FFE546C /* NotchShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = C68F19A5B400286A57BC8A6C /* NotchShape.swift */; };
 		761170C3EC97538F52D936A1 /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E146FE749A9730E4C7CD1D7 /* NotchView.swift */; };
 		79540FE2AF28B3023716DD36 /* UsagePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 071AA4FE22C9E337D826A790 /* UsagePreferences.swift */; };
@@ -43,6 +44,7 @@
 		52BFBC27F50314FFA5DECDDB /* UsageFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageFormat.swift; sourceTree = "<group>"; };
 		5411FD7EB3039EED30D59A04 /* StandardTokenRates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandardTokenRates.swift; sourceTree = "<group>"; };
 		59B39CF49131409E2A2BCB87 /* LocalUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalUsage.swift; sourceTree = "<group>"; };
+		6461703ED78B6A50ECABFC04 /* TokenPriceCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenPriceCatalog.swift; sourceTree = "<group>"; };
 		686D07570B90FA5FE331C800 /* UsageHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageHistoryView.swift; sourceTree = "<group>"; };
 		6DBFAD660B90A5D4A36F40D5 /* UsageStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageStore.swift; sourceTree = "<group>"; };
 		8596B8FA5DF45FED58C2698F /* TrailGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailGeometry.swift; sourceTree = "<group>"; };
@@ -84,6 +86,7 @@
 				CBAC56EF1062CC2A11C7D591 /* QuotaSources.swift */,
 				3B84470243699D1900982366 /* SettingsView.swift */,
 				5411FD7EB3039EED30D59A04 /* StandardTokenRates.swift */,
+				6461703ED78B6A50ECABFC04 /* TokenPriceCatalog.swift */,
 				BFF1A13D938A0E1A1230908D /* TrailBrand.swift */,
 				8596B8FA5DF45FED58C2698F /* TrailGeometry.swift */,
 				1EDD2C0B2C10DFD3E165E993 /* UsageCharts.swift */,
@@ -208,6 +211,7 @@
 				4A594FABC25986691A12023A /* QuotaSources.swift in Sources */,
 				B179A39C44B56E234F26D0B8 /* SettingsView.swift in Sources */,
 				C490D9E0E6C54D7BF3CB4BF5 /* StandardTokenRates.swift in Sources */,
+				5BD036A8C2730D83E3851F50 /* TokenPriceCatalog.swift in Sources */,
 				AF3606FE1F3EA3E5526D666C /* TrailBrand.swift in Sources */,
 				CC25554CE122156F1900E16A /* TrailGeometry.swift in Sources */,
 				24F8E3C762F0DD46C6CF7229 /* UsageCharts.swift in Sources */,

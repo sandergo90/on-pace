@@ -73,18 +73,21 @@ struct LocalUsageSnapshot: Sendable {
 actor LocalUsageReader {
     private var cache: [URL: MeteredFile] = [:]
 
-    func read() async -> LocalUsageSnapshot {
-        let cached = cache
+    private var priceRevision: Int?
+
+    func read(prices: TokenPriceCatalog) async -> LocalUsageSnapshot {
+        let cached = priceRevision == prices.revision ? cache : [:]
         let (files, snapshot) = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: Self.scan(cached: cached))
+                continuation.resume(returning: Self.scan(cached: cached, prices: prices))
             }
         }
+        priceRevision = prices.revision
         cache = files
         return snapshot
     }
 
-    private static func scan(cached: [URL: MeteredFile]) -> ([URL: MeteredFile], LocalUsageSnapshot) {
+    private static func scan(cached: [URL: MeteredFile], prices: TokenPriceCatalog) -> ([URL: MeteredFile], LocalUsageSnapshot) {
         let now = Date.now
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
@@ -114,7 +117,7 @@ actor LocalUsageReader {
                     if let existing = cached[url], existing.modified == modified, existing.size == size {
                         file = existing
                     } else {
-                        guard let fresh = TranscriptMeter(provider: provider).read(url, since: cutoff) else { continue }
+                        guard let fresh = TranscriptMeter(provider: provider, prices: prices).read(url, since: cutoff) else { continue }
                         file = MeteredFile(modified: modified, size: size, events: fresh)
                     }
                     files[url] = file
@@ -167,6 +170,7 @@ private struct TokenEvent: Sendable {
 
 private struct TranscriptMeter {
     let provider: Provider
+    let prices: TokenPriceCatalog
     private let timestamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     private let plainTimestamp = Date.ISO8601FormatStyle()
 
@@ -213,7 +217,7 @@ private struct TranscriptMeter {
                 let counts = events[key].map { $0.tokens.maximum(tokens) } ?? tokens
                 events[key] = TokenEvent(
                     at: events[key]?.at ?? at, session: rootSession, tokens: counts,
-                    apiValue: StandardTokenRates.estimate(model: message["model"] as? String, tokens: counts)
+                    apiValue: (message["model"] as? String).flatMap { prices.price(for: $0, at: at)?.estimate(counts) }
                 )
 
             case .codex:
@@ -252,7 +256,7 @@ private struct TranscriptMeter {
                 let key = "\(session):\(at.timeIntervalSince1970):\(next.total)"
                 events[key] = TokenEvent(
                     at: at, session: rootSession, tokens: delta,
-                    apiValue: firstParty ? StandardTokenRates.estimate(model: model, tokens: delta) : nil
+                    apiValue: firstParty ? model.flatMap { prices.price(for: $0, at: at)?.estimate(delta) } : nil
                 )
             }
         }
