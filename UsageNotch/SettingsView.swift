@@ -155,7 +155,7 @@ struct SettingsView: View {
                     Text("Show in On pace.")
                 } footer: {
                     Text(store.preferences.enabledProviders == [.codex] && store.preferences.additionalCodexAccount != nil
-                         ? "At least one provider has to stay on. Each side shows one Codex account."
+                         ? "At least one provider has to stay on. Each side shows one account."
                          : store.preferences.enabledProviders.count == 1
                          ? "At least one provider has to stay on. With one on, the other side of the notch shows when its limit resets."
                          : "Turned-off providers are hidden from the notch and the panel.")
@@ -172,14 +172,14 @@ struct SettingsView: View {
         } else {
             store.state(for: provider.primaryAccount).reading?.reportedLimitsDescription
         }
-        let product = provider == .claude ? "Claude Code" : "Codex"
+        let prefix = provider == .claude ? "Claude Code · " : ""
         return HStack(spacing: 10) {
             ToolSymbol(provider: provider, size: 18)
                 .frame(width: 28, height: 28)
                 .background(provider.tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 3) {
                 Text(provider.name).font(.system(size: 13, weight: .semibold))
-                Text(enabled ? "\(product) · \(reported ?? "Waiting for usage limits")"
+                Text(enabled ? "\(prefix)\(reported ?? "Waiting for usage limits")"
                      : "Off · hidden from the notch and the panel")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)

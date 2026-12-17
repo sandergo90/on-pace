@@ -339,7 +339,7 @@ struct EdgeLight: View {
     var accessibilitySummary: String {
         let descriptions = store.preferences.enabledProviders.flatMap { provider -> [String] in
             if provider == .codex, let extra = store.preferences.additionalCodexAccount {
-                return [QuotaAccount.codex, extra].map { description(for: $0, name: "Codex " + $0.name) }
+                return [QuotaAccount.codex, extra].map { description(for: $0, name: "\(provider.name) \($0.name)") }
             }
             guard !store.state(for: provider.primaryAccount).isDisconnected else { return [] }
             return [description(for: provider.primaryAccount, name: provider.name, showReset: onlyProvider != nil)]

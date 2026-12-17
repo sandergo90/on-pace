@@ -4,7 +4,7 @@
 
 <h1 align="center">On pace.</h1>
 
-<p align="center">Claude Code and Codex usage at a glance in your Mac's notch.</p>
+<p align="center">Claude Code and ChatGPT usage through Codex at a glance in your Mac's notch.</p>
 
 <p align="center"><a href="https://github.com/sandergo90/on-pace/releases">Download for macOS</a> · macOS 14+</p>
 
@@ -44,9 +44,9 @@ Use macOS 14 or later on a Mac with Apple silicon or an Intel processor. Install
 - In **Settings > Providers**, choose which providers appear in the notch, panel, and history. At least one stays on.
 - In **Settings > General > Display**, choose the primary display or a specific monitor. The app remembers your choice and uses the primary display when that monitor is disconnected.
 
-### Second Codex account
+### Second ChatGPT account
 
-If you use a second signed-in Codex home, quit On pace. and set its display name and absolute path in Terminal. For example, to show **Personal** and **Work** together, run the following and reopen the app.
+On pace. reads one optional extra account at launch. It does not scan your Mac for profiles. If you use a second signed-in Codex home, quit On pace. and set its display name and absolute path in Terminal. For example, to show **Personal** and **Work** together, run the following and reopen the app.
 
 ```sh
 defaults write be.kodeus.UsageNotch additionalCodexAccount -dict name Work home "$HOME/.codex-work"

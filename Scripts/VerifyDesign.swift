@@ -104,7 +104,7 @@ enum VerifyDesign {
         precondition(CompactQuotaReset.weekly(monday).spoken == "resets Monday 06:00")
         let codexReset = codexWeek.compactReset(at: now)!.spoken
         precondition(strip(cameraScreen).accessibilitySummary
-            == "AI usage: Codex 17% of weekly limit, \(codexReset), on pace for about 38% by reset. Show details")
+            == "AI usage: ChatGPT 17% of weekly limit, \(codexReset), on pace for about 38% by reset. Show details")
         for period in HistoryPeriod.allCases {
             let history = UsageHistory(snapshot: snapshot, period: period, providers: preferences.enabledProviders)
             precondition(Array(history.values.keys) == [.codex])
@@ -146,8 +146,8 @@ enum VerifyDesign {
         dual.record(codex, for: .codex)
         let dualStrip = EdgeLight(store: dual, style: cameraScreen, now: now, animateHighlights: false)
         let loadingSummary = dualStrip.accessibilitySummary
-        precondition(loadingSummary.contains("Personal 17% of weekly limit") &&
-                     loadingSummary.contains("Work usage unavailable"), "Both Codex accounts should be identifiable")
+        precondition(loadingSummary.contains("ChatGPT Personal 17% of weekly limit") &&
+                     loadingSummary.contains("ChatGPT Work usage unavailable"), "Both ChatGPT accounts should be identifiable")
         let extra = dual.preferences.additionalCodexAccount!
         dual.loadVerificationHistory(snapshot)
         dual.record(claude, for: .claude)
@@ -174,8 +174,8 @@ enum VerifyDesign {
         try await capture(dualCompact(cameraScreen), name: "notch-two-codex-only", output: output)
         dual.preferences.setEnabled(true, for: .claude)
         dual.preferences.setEnabled(false, for: .codex)
-        precondition(dualStrip.accessibilitySummary.contains("Claude 62%") && !dualStrip.accessibilitySummary.contains("Codex"))
-        print("PASS: dual Codex accounts, single-provider visibility, layout and quota window selection, reset text and narration, minimum fills, provider persistence, last-provider guard, history filtering and totals, update check dates")
+        precondition(dualStrip.accessibilitySummary.contains("Claude 62%") && !dualStrip.accessibilitySummary.contains("ChatGPT"))
+        print("PASS: dual ChatGPT accounts, single-provider visibility, layout and quota window selection, reset text and narration, minimum fills, provider persistence, last-provider guard, history filtering and totals, update check dates")
     }
 
     static func verifyUpdateCheckDates() {

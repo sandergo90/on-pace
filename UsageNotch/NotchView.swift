@@ -121,7 +121,7 @@ struct NotchView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                     if extra == nil, let plan = reading?.plan {
-                        Text(provider == .codex ? "ChatGPT \(plan)" : plan)
+                        Text(plan)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(secondary)
                             .padding(.horizontal, 8)
@@ -231,7 +231,7 @@ struct NotchView: View {
                         Text("ChatGPT \(plan)").foregroundStyle(secondary)
                     }
                 } else if case .unavailable(let reason, _) = state {
-                    Text(reason == .signInRequired ? "Sign in to this Codex account." : reason.message(for: .codex))
+                    Text(reason == .signInRequired ? "Sign in to this account." : reason.message(for: .codex))
                         .foregroundStyle(secondary)
                 } else {
                     Text("Checking limits…").foregroundStyle(secondary)
