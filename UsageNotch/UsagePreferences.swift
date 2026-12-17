@@ -4,6 +4,7 @@ import Observation
 @MainActor @Observable
 final class UsagePreferences {
     @ObservationIgnored private let defaults: UserDefaults
+    let accounts: ChatGPTAccounts
     private(set) var enabledProviders: [Provider]
     var opensOnHover: Bool {
         didSet { defaults.set(!opensOnHover, forKey: "opensOnClickOnly") }
@@ -14,8 +15,9 @@ final class UsagePreferences {
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, accounts: ChatGPTAccounts? = nil) {
         self.defaults = defaults
+        self.accounts = accounts ?? ChatGPTAccounts(defaults: defaults)
         let saved = defaults.stringArray(forKey: "enabledProviders")
         let enabled = Provider.allCases.filter { saved?.contains($0.command) ?? true }
         enabledProviders = enabled.isEmpty ? Provider.allCases : enabled

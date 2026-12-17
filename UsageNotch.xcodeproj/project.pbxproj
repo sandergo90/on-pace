@@ -29,6 +29,7 @@
 		B4B793AC04F0675567D15DF3 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AE458C2E3690DC601A4125 /* App.swift */; };
 		C490D9E0E6C54D7BF3CB4BF5 /* StandardTokenRates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5411FD7EB3039EED30D59A04 /* StandardTokenRates.swift */; };
 		CC25554CE122156F1900E16A /* TrailGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8596B8FA5DF45FED58C2698F /* TrailGeometry.swift */; };
+		CD6FD6A4825496C3A63B6A7A /* ChatGPTAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF4A84C4EC3810982B6F5197 /* ChatGPTAccounts.swift */; };
 		D01AB1E773223F4259279604 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 508BE673C280BFC13F519156 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -48,6 +49,7 @@
 		686D07570B90FA5FE331C800 /* UsageHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageHistoryView.swift; sourceTree = "<group>"; };
 		6DBFAD660B90A5D4A36F40D5 /* UsageStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageStore.swift; sourceTree = "<group>"; };
 		8596B8FA5DF45FED58C2698F /* TrailGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailGeometry.swift; sourceTree = "<group>"; };
+		AF4A84C4EC3810982B6F5197 /* ChatGPTAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGPTAccounts.swift; sourceTree = "<group>"; };
 		B94563DEBAB2AAB2D92CE96B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		BCD2DDCF49A7D94BC0D98ADB /* UsageLogWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageLogWatcher.swift; sourceTree = "<group>"; };
 		BFF1A13D938A0E1A1230908D /* TrailBrand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailBrand.swift; sourceTree = "<group>"; };
@@ -76,6 +78,7 @@
 			children = (
 				00AE458C2E3690DC601A4125 /* App.swift */,
 				508BE673C280BFC13F519156 /* Assets.xcassets */,
+				AF4A84C4EC3810982B6F5197 /* ChatGPTAccounts.swift */,
 				2FE716A196E406A21226F6F1 /* CLIConnection.swift */,
 				B94563DEBAB2AAB2D92CE96B /* Info.plist */,
 				59B39CF49131409E2A2BCB87 /* LocalUsage.swift */,
@@ -203,6 +206,7 @@
 			files = (
 				B4B793AC04F0675567D15DF3 /* App.swift in Sources */,
 				47407C30AF754CCDA9DC4A5A /* CLIConnection.swift in Sources */,
+				CD6FD6A4825496C3A63B6A7A /* ChatGPTAccounts.swift in Sources */,
 				804FFC109F76B334CD56B888 /* LocalUsage.swift in Sources */,
 				74D5B72964F982079FFE546C /* NotchShape.swift in Sources */,
 				B3968D4A04C362EEA03B2A4C /* NotchSurface.swift in Sources */,

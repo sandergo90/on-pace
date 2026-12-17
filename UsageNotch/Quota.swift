@@ -4,8 +4,14 @@ enum Provider: CaseIterable, Identifiable, Sendable {
     case claude, codex
 
     var id: Self { self }
-    var name: String { self == .claude ? "Claude" : "Codex" }
+    var name: String { self == .claude ? "Claude" : "ChatGPT" }
     var command: String { self == .claude ? "claude" : "codex" }
+}
+
+// Quotas belong to sign-ins. Local activity and history still belong to providers.
+enum QuotaAccount: Hashable, Sendable {
+    case claude
+    case codex(URL)
 }
 
 struct QuotaWindow: Identifiable, Sendable {
@@ -203,7 +209,7 @@ enum UsageFailure: Error, Sendable {
 
     func message(for provider: Provider) -> String {
         switch self {
-        case .commandMissing: "Install the \(provider.name) CLI."
+        case .commandMissing: "Install the \(provider.command) command-line tool."
         case .signInRequired: "Sign in with \(provider.command) in Terminal."
         case .noQuota: "No subscription quota reported."
         case .timedOut: "\(provider.name) did not respond."

@@ -12,8 +12,8 @@ final class UsageLogWatcher {
         self.onChange = onChange
     }
 
-    func updateRoots() {
-        let roots = Provider.allCases.flatMap { LocalUsageReader.roots(for: $0) }
+    func updateRoots(codexHomes: [URL]) {
+        let roots = Provider.allCases.flatMap { LocalUsageReader.roots(for: $0, codexHomes: codexHomes) }
             .map(\.path)
             .filter { FileManager.default.fileExists(atPath: $0) }
         guard rootChanged || roots != watched || (!roots.isEmpty && stream == nil) else { return }

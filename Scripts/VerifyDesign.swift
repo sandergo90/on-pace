@@ -10,7 +10,20 @@ enum VerifyDesign {
         let suite = "be.kodeus.OnPace.DesignVerification.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let preferences = UsagePreferences(defaults: defaults)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func profile(_ name: String) throws -> URL {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("fixture".utf8).write(to: folder.appendingPathComponent("auth.json"))
+            return folder.resolvingSymlinksInPath()
+        }
+        let personal = try profile(".codex")
+        func makePreferences() -> UsagePreferences {
+            let accounts = ChatGPTAccounts(defaults: defaults, directory: root, primary: personal)
+            return UsagePreferences(defaults: defaults, accounts: accounts)
+        }
+        let preferences = makePreferences()
         let store = UsageStore(preferences: preferences)
         verifyUpdateCheckDates()
         let now = Date.now
@@ -26,7 +39,7 @@ enum VerifyDesign {
         let claude = UsageReading(windows: [session, weekly, opus], plan: "Max 20×")!
         let codex = UsageReading(windows: [codexWeek], plan: "Pro Lite")!
         store.record(claude, for: .claude)
-        store.record(codex, for: .codex)
+        store.record(codex, for: .codex(personal))
         let days = (-59...0).map { Calendar.current.date(byAdding: .day, value: $0, to: now)! }
         let snapshot = LocalUsageSnapshot(values: [
             .claude: LocalUsage(verificationTokens: 1_000_000, value: 12, days: 60),
@@ -65,8 +78,8 @@ enum VerifyDesign {
         }
         let presentation = NotchPresentation()
         presentation.expanded = true
-        func panel(_ style: CompactStyle = .previewNotch) -> some View {
-            NotchView(store: store, compactStyle: style, detailWidth: NotchShape.expandedWidth,
+        func panel(_ style: CompactStyle = .previewNotch, source: UsageStore? = nil) -> some View {
+            NotchView(store: source ?? store, compactStyle: style, detailWidth: NotchShape.expandedWidth,
                       presentation: presentation, togglePin: {}, openSettings: {}, compactWidthChanged: { _ in })
                 .frame(width: NotchShape.expandedWidth, height: NotchShape.expandedHeight)
                 .background(.black)
@@ -94,7 +107,7 @@ enum VerifyDesign {
                           name: "settings-update-available", output: output)
         try await capture(SettingsView.verification(store: store, tab: .providers), name: "settings-providers", output: output)
         preferences.setEnabled(false, for: .claude)
-        precondition(UsagePreferences(defaults: defaults).enabledProviders == [.codex])
+        precondition(makePreferences().enabledProviders == [.codex])
         preferences.setEnabled(false, for: .codex)
         precondition(preferences.enabledProviders == [.codex])
         let monday = Calendar.current.nextDate(
@@ -104,7 +117,7 @@ enum VerifyDesign {
         precondition(CompactQuotaReset.weekly(monday).spoken == "resets Monday 06:00")
         let codexReset = codexWeek.compactReset(at: now)!.spoken
         precondition(strip(cameraScreen).accessibilitySummary
-            == "AI usage: Codex 17% of weekly limit, \(codexReset), on pace for about 38% by reset. Show details")
+            == "AI usage: ChatGPT 17% of weekly limit, \(codexReset), on pace for about 38% by reset. Show details")
         for period in HistoryPeriod.allCases {
             let history = UsageHistory(snapshot: snapshot, period: period, providers: preferences.enabledProviders)
             precondition(Array(history.values.keys) == [.codex])
@@ -128,9 +141,9 @@ enum VerifyDesign {
         try await capture(panel(), name: "panel-claude", output: output)
         try await capture(SettingsView.verification(store: store, tab: .providers), name: "settings-providers-claude", output: output)
         preferences.opensOnHover = false
-        precondition(!UsagePreferences(defaults: defaults).opensOnHover)
+        precondition(!makePreferences().opensOnHover)
         preferences.preferredDisplay = "verification-display"
-        precondition(UsagePreferences(defaults: defaults).preferredDisplay == "verification-display")
+        precondition(makePreferences().preferredDisplay == "verification-display")
         preferences.preferredDisplay = ""
         try await capture(SettingsView.verification(store: store, tab: .general), name: "settings-click-to-open", output: output)
 
@@ -138,10 +151,75 @@ enum VerifyDesign {
         let early = quota("session", "5-hour session", 24, 300, elapsed: 0.10)
         let onPaceToHit = quota("secondary", "Weekly limit", 65, 10_080, elapsed: 0.45)
         store.record(UsageReading(windows: [early], plan: "Max 20×")!, for: .claude)
-        store.record(UsageReading(windows: [onPaceToHit], plan: "Pro Lite")!, for: .codex)
+        store.record(UsageReading(windows: [onPaceToHit], plan: "Pro Lite")!, for: .codex(personal))
         try await capture(panel(), name: "panel-forecast-states", output: output)
         try await capture(collapsed(cameraScreen), name: "notch-forecast-states", output: output)
-        print("PASS: layout and quota window selection, reset text and narration, minimum fills, provider persistence, last-provider guard, history filtering and totals, update check dates")
+        let work = try profile(".codex-work")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".codex-empty"),
+                                                withIntermediateDirectories: true)
+        preferences.accounts.scan()
+        precondition(preferences.accounts.visible.map(\.name) == ["Personal", "Work"], "Automatic discovery missing")
+        defaults.set(["name": "Office", "home": work.path], forKey: "additionalCodexAccount")
+        let dual = UsageStore(preferences: makePreferences())
+        let accounts = dual.preferences.accounts
+        precondition(accounts.visible.map(\.name) == ["Personal", "Office"])
+        let extra = accounts.visible[1].quota
+        dual.record(codex, for: .codex(personal))
+        let dualStrip = EdgeLight(store: dual, style: cameraScreen, now: now, animateHighlights: false)
+        let loadingSummary = dualStrip.accessibilitySummary
+        precondition(loadingSummary.contains("ChatGPT Personal 17% of weekly limit") &&
+                     loadingSummary.contains("ChatGPT Office usage unavailable"), "Both ChatGPT accounts should be identifiable")
+        accounts.setName("Work", for: work, adding: false)
+        dual.loadVerificationHistory(snapshot)
+        dual.record(claude, for: .claude)
+        dual.record(UsageReading(windows: [quota("week", "Weekly limit", 0, 10_080, elapsed: 0.1)],
+                                 plan: "Business")!, for: extra)
+        try await capture(panel(source: dual), name: "panel-two-weekly", output: output)
+        let workSession = quota("session", "5-hour session", 68, 300, elapsed: 0.78)
+        let workWeek = quota("week", "Weekly limit", 41, 10_080, elapsed: 0.6)
+        dual.record(UsageReading(windows: [workSession, workWeek], plan: "Business")!, for: extra)
+        let mixed = dualStrip.accessibilitySummary
+        precondition(mixed.contains("Personal 17% of weekly limit") && mixed.contains("Work 68% of 5-hour session"))
+        dual.record(UsageReading(windows: [early, codexWeek], plan: "Pro Lite")!, for: .codex(personal))
+        try await capture(panel(source: dual), name: "panel-two-codex", output: output)
+        func dualCompact(_ style: CompactStyle) -> some View {
+            EdgeLight(store: dual, style: style, now: now, animateHighlights: false)
+                .background(NotchShape(style: style, progress: 0).fill(.black))
+                .frame(width: 600, height: 64, alignment: .top)
+                .background(Color.gray)
+        }
+        try await capture(dualCompact(cameraScreen), name: "notch-two-codex", output: output)
+        try await capture(dualCompact(flatScreen), name: "pill-two-codex", output: output)
+        try await capture(SettingsView.verification(store: dual, tab: .providers), name: "settings-two-codex", output: output)
+        try await capture(SettingsView.verification(store: dual, tab: .accounts), name: "settings-accounts", output: output)
+        let manual = try profile("studio")
+        precondition(accounts.addError(for: work) != nil && accounts.addError(for: root) != nil)
+        accounts.setName("Studio", for: manual, adding: true)
+        dual.record(codex, for: accounts.visible[2].quota)
+        try await capture(panel(source: dual), name: "panel-three", output: output)
+        try await capture(dualCompact(cameraScreen), name: "notch-three", output: output)
+        accounts.setShown(false, for: accounts.visible[0])
+        let restored = makePreferences().accounts
+        precondition(restored.visible.map(\.name) == ["Work", "Studio"])
+        precondition(!dualStrip.accessibilitySummary.contains("Personal") && dualStrip.accessibilitySummary.contains("Studio 17%"))
+        try await capture(SettingsView.verification(store: dual, tab: .accounts), name: "settings-hidden", output: output)
+        accounts.remove(accounts.profiles.first { $0.isManual }!)
+        precondition(FileManager.default.fileExists(atPath: manual.appendingPathComponent("auth.json").path))
+        precondition(dualStrip.accessibilitySummary.contains("Work 68%") && !dualStrip.accessibilitySummary.contains("Studio"))
+        try await capture(panel(source: dual), name: "panel-hidden-primary", output: output)
+        accounts.setShown(true, for: accounts.profiles[0])
+        dual.preferences.setEnabled(false, for: .claude)
+        try await capture(dualCompact(cameraScreen), name: "notch-two-codex-only", output: output)
+        dual.preferences.setEnabled(true, for: .claude)
+        dual.preferences.setEnabled(false, for: .codex)
+        precondition(dualStrip.accessibilitySummary.contains("Claude 62%") && !dualStrip.accessibilitySummary.contains("ChatGPT"))
+        _ = try profile(".codex-personal")
+        accounts.scan()
+        precondition(Set(accounts.visible.map(\.name)).count == 3 && accounts.visible[0].name == "Personal")
+        try FileManager.default.removeItem(at: personal.appendingPathComponent("auth.json"))
+        accounts.scan()
+        precondition(accounts.visible.map(\.home).contains(work) && !accounts.visible.map(\.home).contains(personal))
+        print("PASS: discovery, legacy preferences, rename, visibility, manual folders, single-provider visibility, layout and quota window selection, reset text and narration, minimum fills, provider persistence, last-provider guard, history filtering and totals, update check dates")
     }
 
     static func verifyUpdateCheckDates() {

@@ -1,11 +1,11 @@
 import Foundation
 
 enum QuotaSources {
-    static func read(_ provider: Provider) -> Result<UsageReading, UsageFailure> {
+    static func read(_ account: QuotaAccount) -> Result<UsageReading, UsageFailure> {
         do {
-            let (windows, plan) = switch provider {
+            let (windows, plan) = switch account {
             case .claude: try claudeQuota()
-            case .codex: try codexQuota()
+            case .codex(let home): try codexQuota(home: home)
             }
             guard let reading = UsageReading(windows: windows, plan: plan) else { return .failure(.unavailable) }
             return .success(reading)
@@ -53,8 +53,9 @@ enum QuotaSources {
         return (windows, plan)
     }
 
-    private static func codexQuota() throws -> ([QuotaWindow], String?) {
-        try CLIConnection.run(.codex, arguments: ["app-server", "--listen", "stdio://"]) { cli in
+    private static func codexQuota(home: URL) throws -> ([QuotaWindow], String?) {
+        guard FileManager.default.fileExists(atPath: home.path) else { throw UsageFailure.signInRequired }
+        return try CLIConnection.run(.codex, arguments: ["app-server", "--listen", "stdio://"], codexHome: home) { cli in
             try cli.send(#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"usage_notch","version":"0.1.0"}}}"#)
             let initialized: RPCResponse<EmptyResult> = try cli.receive { $0["id"] as? Int == 1 }
             guard initialized.result != nil else { throw UsageFailure.unavailable }

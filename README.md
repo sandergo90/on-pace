@@ -4,7 +4,7 @@
 
 <h1 align="center">On pace.</h1>
 
-<p align="center">Claude Code and Codex usage at a glance in your Mac's notch.</p>
+<p align="center">Claude Code and ChatGPT usage through Codex at a glance in your Mac's notch.</p>
 
 <p align="center"><a href="https://github.com/sandergo90/on-pace/releases">Download for macOS</a> · macOS 14+</p>
 
@@ -43,6 +43,16 @@ Use macOS 14 or later on a Mac with Apple silicon or an Intel processor. Install
 - A dimmer stretch shows projected usage at reset, and a white tick marks where it ends.
 - In **Settings > Providers**, choose which providers appear in the notch, panel, and history. At least one stays on.
 - In **Settings > General > Display**, choose the primary display or a specific monitor. The app remembers your choice and uses the primary display when that monitor is disconnected.
+
+### ChatGPT accounts
+
+Open **Settings > Accounts** to manage ChatGPT subscriptions. On pace. checks your primary Codex home (`CODEX_HOME` or `~/.codex`) and looks for `~/.codex` and `~/.codex-*` folders with an `auth.json` file at launch and every minute. Choose **Scan Now** to refresh immediately. The Codex CLI checks each sign-in.
+
+- Use the pencil to rename an account. Names are local to On pace.
+- Use the switch to hide an account. To hide ChatGPT entirely, turn it off in **Providers**.
+- Choose **Add Account…** for a signed-in Codex folder elsewhere. Select the folder containing `auth.json`. To forget a manually added folder, click its pencil and choose **Remove**. Your files stay in place.
+
+Each account has its own limits and reset times. With more than two shown, scroll inside the ChatGPT panel to see them all. Activity, token counts, and API values combine the visible folders. Accounts that share a session directory share its history, which counts once.
 
 ## Usage data
 

@@ -16,8 +16,8 @@ python3 - <<'PY'
 from pathlib import Path
 source = Path('.build/design-verification/source/NotchShape.swift')
 code = source.read_text().replace(
-    'Image(decorative: provider == .claude ? "ClaudeLogo" : "CodexLogo")',
-    'Image(nsImage: NSImage(contentsOfFile: "UsageNotch/Assets.xcassets/\\(provider == .claude ? "ClaudeLogo" : "CodexLogo").imageset/\\(provider == .claude ? "ClaudeLogo" : "CodexLogo").png")!)'
+    'Image(decorative: provider == .claude ? "ClaudeLogo" : "ChatGPTLogo")',
+    'Image(nsImage: NSImage(contentsOfFile: "UsageNotch/Assets.xcassets/\\(provider == .claude ? "ClaudeLogo" : "ChatGPTLogo").imageset/\\(provider == .claude ? "ClaudeLogo" : "ChatGPTLogo").png")!)'
 )
 source.write_text(code)
 PY

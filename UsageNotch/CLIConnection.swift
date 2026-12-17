@@ -34,7 +34,8 @@ struct CLIConnection {
     }
 
     static func run<T>(
-        _ provider: Provider, arguments: [String], exchange: (inout CLIConnection) throws -> T
+        _ provider: Provider, arguments: [String], codexHome: URL? = nil,
+        exchange: (inout CLIConnection) throws -> T
     ) throws -> T {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         var environment = ProcessInfo.processInfo.environment
@@ -47,6 +48,7 @@ struct CLIConnection {
             .first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw UsageFailure.commandMissing
         }
+        if let codexHome { environment["CODEX_HOME"] = codexHome.path }
         environment["PATH"] = searchPaths.joined(separator: ":")
 
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("UsageNotch-\(UUID())")
