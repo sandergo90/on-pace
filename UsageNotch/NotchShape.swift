@@ -427,7 +427,8 @@ struct ToolSymbol: View {
     var size: CGFloat = 14
 
     var body: some View {
-        Image(decorative: provider == .claude ? "ClaudeLogo" : "CodexLogo")
+        Image(decorative: provider == .claude ? "ClaudeLogo" : "ChatGPTLogo")
+            .renderingMode(provider == .codex ? .template : .original)
             .resizable()
             .interpolation(.high)
             .scaledToFit()
