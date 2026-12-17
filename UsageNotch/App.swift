@@ -169,7 +169,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     }
 
     private func updateCompactWidth(_ width: CGFloat) {
-        guard let placement, case .pill = placement.compactStyle, width > 0, width != compactWidth else { return }
+        guard let placement, width > 0, width != compactWidth else { return }
         compactWidth = width
         guard !expanded else { return }
         showShape(on: placement, animated: false)

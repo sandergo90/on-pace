@@ -44,6 +44,16 @@ Use macOS 14 or later on a Mac with Apple silicon or an Intel processor. Install
 - In **Settings > Providers**, choose which providers appear in the notch, panel, and history. At least one stays on.
 - In **Settings > General > Display**, choose the primary display or a specific monitor. The app remembers your choice and uses the primary display when that monitor is disconnected.
 
+### Second Codex account
+
+If you use a second signed-in Codex home, quit On pace. and set its display name and absolute path in Terminal. For example, to show **Personal** and **Work** together, run the following and reopen the app.
+
+```sh
+defaults write be.kodeus.UsageNotch additionalCodexAccount -dict name Work home "$HOME/.codex-work"
+```
+
+Each account has its own percentage, period, and reset time. The primary account uses `CODEX_HOME` or `~/.codex`. Activity, token counts, and API values come from the primary home only, so shared session logs count once. To return to a single account, run `defaults delete be.kodeus.UsageNotch additionalCodexAccount` and reopen the app.
+
 ## Usage data
 
 On pace. reads session logs on your Mac for tokens, cache hits, sessions, and activity. It requests quota readings through your installed CLI tools and their existing sign-ins. The app keeps no separate copy of your credentials. It refreshes quota readings every minute and dims the last reading after five minutes without a fresh one.

@@ -106,7 +106,8 @@ struct NotchView: View {
     }
 
     private func card(_ provider: Provider, at now: Date) -> some View {
-        let state = store.state(for: provider)
+        let state = store.state(for: provider.primaryAccount)
+        let extra = provider == .codex ? store.preferences.additionalCodexAccount : nil
         let reading = state.reading
         let stale = reading?.isStale(at: now) == true
         let activity = store.history?.values[provider]
@@ -119,7 +120,7 @@ struct NotchView: View {
                     Text(provider.name)
                         .font(.system(size: 15, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    if let plan = reading?.plan {
+                    if extra == nil, let plan = reading?.plan {
                         Text(provider == .codex ? "ChatGPT \(plan)" : plan)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(secondary)
@@ -145,7 +146,13 @@ struct NotchView: View {
                 }
                 .frame(height: 32)
 
-                if let reading {
+                if let extra {
+                    VStack(spacing: 12) {
+                        codexRow(.codex, at: now)
+                        Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
+                        codexRow(extra, at: now)
+                    }
+                } else if let reading {
                     VStack(alignment: .leading, spacing: 16) {
                         if let quota = reading.compactQuota {
                             headline(quota, provider: provider, stale: stale, now: now)
@@ -186,46 +193,114 @@ struct NotchView: View {
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.07)).allowsHitTesting(false) }
     }
 
-    private func headline(_ quota: QuotaWindow, provider: Provider, stale: Bool, now: Date) -> some View {
+    private func codexRow(_ account: QuotaAccount, at now: Date) -> some View {
+        let state = store.state(for: account)
+        let reading = state.reading
+        let stale = reading?.isStale(at: now) == true
+        let main = reading?.compactQuota ?? reading?.otherLimits.first
+        return HStack(spacing: 14) {
+            if let main {
+                ring(main, provider: .codex, stale: stale, now: now, small: true)
+                    .accessibilityLabel("\(main.percentage) used")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(account.name).font(.system(size: 14, weight: .semibold))
+                if let main, let reading {
+                    Text(accountLimit(main, now: now))
+                        .foregroundStyle(.white.opacity(0.85))
+                    if let other = reading.otherLimits.first(where: { $0.id != main.id }) {
+                        HStack(spacing: 4) {
+                            Text(other.title == "Weekly limit" ? "Weekly" : other.title).foregroundStyle(secondary)
+                            Text(other.percentage).fontWeight(.semibold)
+                            Spacer(minLength: 2)
+                            if let reset = other.resetsAt {
+                                Text("Resets \(UsageFormat.weekday(reset)) \(UsageFormat.time(reset))")
+                                    .foregroundStyle(secondary)
+                            }
+                        }
+                        GeometryReader { geo in
+                            Capsule().fill(.white.opacity(0.1))
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(Provider.codex.tint)
+                                        .frame(width: other.fillWidth(in: geo.size.width, minimum: 3))
+                                }
+                        }
+                        .frame(height: 4)
+                        .accessibilityHidden(true)
+                    } else if let plan = reading.plan {
+                        Text("ChatGPT \(plan)").foregroundStyle(secondary)
+                    }
+                } else if case .unavailable(let reason, _) = state {
+                    Text(reason == .signInRequired ? "Sign in to this Codex account." : reason.message(for: .codex))
+                        .foregroundStyle(secondary)
+                } else {
+                    Text("Checking limits…").foregroundStyle(secondary)
+                }
+            }
+            .font(.system(size: 11.5))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 62)
+        .opacity(stale ? 0.4 : 1)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(stale ? "Last known quota" : "")
+    }
+
+    private func accountLimit(_ quota: QuotaWindow, now: Date) -> String {
+        if quota.durationMinutes == 300, let minutes = quota.minutesUntilReset(from: now) {
+            return minutes == 0 ? "\(quota.title) · reset pending" : "\(quota.title) · resets in \(UsageFormat.duration(minutes))"
+        }
+        guard let reset = quota.resetsAt else { return quota.title }
+        return "\(quota.title) · resets \(UsageFormat.weekday(reset)) \(UsageFormat.time(reset))"
+    }
+
+    private func ring(_ quota: QuotaWindow, provider: Provider, stale: Bool, now: Date, small: Bool) -> some View {
         let reached = quota.level == .reached && (quota.resetsAt.map { $0 > now } ?? true)
         let pace = stale ? nil : quota.pace(at: now)
         let projected = pace?.projectedFraction
-        let ringSize: CGFloat = 84
-        let ringWidth: CGFloat = 8
-        return HStack(spacing: 16) {
-            ZStack {
-                Circle().strokeBorder(.white.opacity(0.09), lineWidth: ringWidth)
-                if let projected, projected > quota.fractionUsed {
+        let ringSize: CGFloat = small ? 62 : 84
+        let ringWidth: CGFloat = small ? 5 : 8
+        return ZStack {
+            Circle().strokeBorder(.white.opacity(0.09), lineWidth: ringWidth)
+            if let projected, projected > quota.fractionUsed {
+                Circle()
+                    .trim(from: quota.fractionUsed, to: projected)
+                    .stroke(provider.tint.opacity(0.34), style: StrokeStyle(lineWidth: ringWidth, lineCap: .butt))
+                    .rotationEffect(.degrees(-90))
+                    .padding(ringWidth / 2)
+            }
+            if quota.fractionUsed > 0 {
+                Throb(enabled: reached && !stale && expanded) {
                     Circle()
-                        .trim(from: quota.fractionUsed, to: projected)
-                        .stroke(provider.tint.opacity(0.34), style: StrokeStyle(lineWidth: ringWidth, lineCap: .butt))
+                        .trim(from: 0, to: quota.fractionUsed)
+                        .stroke(provider.tint, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .padding(ringWidth / 2)
+                        .shadow(
+                            color: provider.tint.opacity(quota.level == .normal || stale ? 0 : 0.60),
+                            radius: reached ? 10 : 7
+                        )
                 }
-                if quota.fractionUsed > 0 {
-                    Throb(enabled: reached && !stale && expanded) {
-                        Circle()
-                            .trim(from: 0, to: quota.fractionUsed)
-                            .stroke(provider.tint, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .padding(ringWidth / 2)
-                            .shadow(
-                                color: provider.tint.opacity(quota.level == .normal || stale ? 0 : 0.60),
-                                radius: reached ? 10 : 7
-                            )
-                    }
-                }
-                if let projected, projected < 1, projected > quota.fractionUsed {
-                    Capsule()
-                        .fill(.white.opacity(0.92))
-                        .frame(width: 2.25, height: ringWidth + 6)
-                        .offset(y: -(ringSize - ringWidth) / 2)
-                        .frame(width: ringSize, height: ringSize)
-                        .rotationEffect(.degrees(360 * projected))
-                }
-                Text(quota.percentage).font(.system(size: 22, weight: .bold))
             }
-            .frame(width: ringSize, height: ringSize)
+            if let projected, projected < 1, projected > quota.fractionUsed {
+                Capsule()
+                    .fill(.white.opacity(0.92))
+                    .frame(width: 2.25, height: ringWidth + 6)
+                    .offset(y: -(ringSize - ringWidth) / 2)
+                    .frame(width: ringSize, height: ringSize)
+                    .rotationEffect(.degrees(360 * projected))
+            }
+            Text(quota.percentage).font(.system(size: small ? 16 : 22, weight: .bold))
+        }
+        .frame(width: ringSize, height: ringSize)
+    }
+
+    private func headline(_ quota: QuotaWindow, provider: Provider, stale: Bool, now: Date) -> some View {
+        let pace = stale ? nil : quota.pace(at: now)
+        return HStack(spacing: 16) {
+            ring(quota, provider: provider, stale: stale, now: now, small: false)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(quota.durationMinutes == 300 ? "5-hour session" : "Weekly limit").font(.system(size: 11.5)).foregroundStyle(secondary)
@@ -265,7 +340,6 @@ struct NotchView: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(height: ringSize)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(provider.name) \(quota.durationMinutes == 300 ? "5-hour session" : "weekly limit") \(quota.percentage) used\(pace?.accessibilitySuffix ?? "")")
         .accessibilityValue(quota.resetsAt.map { "Resets \(UsageFormat.weekday($0)) \(UsageFormat.time($0))" } ?? "")

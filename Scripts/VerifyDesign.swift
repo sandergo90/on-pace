@@ -65,8 +65,8 @@ enum VerifyDesign {
         }
         let presentation = NotchPresentation()
         presentation.expanded = true
-        func panel(_ style: CompactStyle = .previewNotch) -> some View {
-            NotchView(store: store, compactStyle: style, detailWidth: NotchShape.expandedWidth,
+        func panel(_ style: CompactStyle = .previewNotch, source: UsageStore? = nil) -> some View {
+            NotchView(store: source ?? store, compactStyle: style, detailWidth: NotchShape.expandedWidth,
                       presentation: presentation, togglePin: {}, openSettings: {}, compactWidthChanged: { _ in })
                 .frame(width: NotchShape.expandedWidth, height: NotchShape.expandedHeight)
                 .background(.black)
@@ -141,7 +141,41 @@ enum VerifyDesign {
         store.record(UsageReading(windows: [onPaceToHit], plan: "Pro Lite")!, for: .codex)
         try await capture(panel(), name: "panel-forecast-states", output: output)
         try await capture(collapsed(cameraScreen), name: "notch-forecast-states", output: output)
-        print("PASS: layout and quota window selection, reset text and narration, minimum fills, provider persistence, last-provider guard, history filtering and totals, update check dates")
+        defaults.set(["name": "Work", "home": "/tmp/on-pace-work"], forKey: "additionalCodexAccount")
+        let dual = UsageStore(preferences: UsagePreferences(defaults: defaults))
+        dual.record(codex, for: .codex)
+        let dualStrip = EdgeLight(store: dual, style: cameraScreen, now: now, animateHighlights: false)
+        let loadingSummary = dualStrip.accessibilitySummary
+        precondition(loadingSummary.contains("Personal 17% of weekly limit") &&
+                     loadingSummary.contains("Work usage unavailable"), "Both Codex accounts should be identifiable")
+        let extra = dual.preferences.additionalCodexAccount!
+        dual.loadVerificationHistory(snapshot)
+        dual.record(claude, for: .claude)
+        dual.record(UsageReading(windows: [quota("week", "Weekly limit", 0, 10_080, elapsed: 0.1)],
+                                 plan: "Business")!, for: extra)
+        try await capture(panel(source: dual), name: "panel-two-weekly", output: output)
+        let workSession = quota("session", "5-hour session", 68, 300, elapsed: 0.78)
+        let workWeek = quota("week", "Weekly limit", 41, 10_080, elapsed: 0.6)
+        dual.record(UsageReading(windows: [workSession, workWeek], plan: "Business")!, for: extra)
+        let mixed = dualStrip.accessibilitySummary
+        precondition(mixed.contains("Personal 17% of weekly limit") && mixed.contains("Work 68% of 5-hour session"))
+        dual.record(UsageReading(windows: [early, codexWeek], plan: "Pro Lite")!, for: .codex)
+        try await capture(panel(source: dual), name: "panel-two-codex", output: output)
+        func dualCompact(_ style: CompactStyle) -> some View {
+            EdgeLight(store: dual, style: style, now: now, animateHighlights: false)
+                .background(NotchShape(style: style, progress: 0).fill(.black))
+                .frame(width: 600, height: 64, alignment: .top)
+                .background(Color.gray)
+        }
+        try await capture(dualCompact(cameraScreen), name: "notch-two-codex", output: output)
+        try await capture(dualCompact(flatScreen), name: "pill-two-codex", output: output)
+        try await capture(SettingsView.verification(store: dual, tab: .providers), name: "settings-two-codex", output: output)
+        dual.preferences.setEnabled(false, for: .claude)
+        try await capture(dualCompact(cameraScreen), name: "notch-two-codex-only", output: output)
+        dual.preferences.setEnabled(true, for: .claude)
+        dual.preferences.setEnabled(false, for: .codex)
+        precondition(dualStrip.accessibilitySummary.contains("Claude 62%") && !dualStrip.accessibilitySummary.contains("Codex"))
+        print("PASS: dual Codex accounts, single-provider visibility, layout and quota window selection, reset text and narration, minimum fills, provider persistence, last-provider guard, history filtering and totals, update check dates")
     }
 
     static func verifyUpdateCheckDates() {

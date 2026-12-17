@@ -154,7 +154,9 @@ struct SettingsView: View {
                 } header: {
                     Text("Show in On pace.")
                 } footer: {
-                    Text(store.preferences.enabledProviders.count == 1
+                    Text(store.preferences.enabledProviders == [.codex] && store.preferences.additionalCodexAccount != nil
+                         ? "At least one provider has to stay on. Each side shows one Codex account."
+                         : store.preferences.enabledProviders.count == 1
                          ? "At least one provider has to stay on. With one on, the other side of the notch shows when its limit resets."
                          : "Turned-off providers are hidden from the notch and the panel.")
                 }
@@ -165,7 +167,11 @@ struct SettingsView: View {
 
     private func providerRow(_ provider: Provider) -> some View {
         let enabled = store.preferences.isEnabled(provider)
-        let reported = store.state(for: provider).reading?.reportedLimitsDescription
+        let reported: String? = if provider == .codex, let extra = store.preferences.additionalCodexAccount {
+            "Personal and \(extra.name)"
+        } else {
+            store.state(for: provider.primaryAccount).reading?.reportedLimitsDescription
+        }
         let product = provider == .claude ? "Claude Code" : "Codex"
         return HStack(spacing: 10) {
             ToolSymbol(provider: provider, size: 18)

@@ -5,7 +5,27 @@ enum Provider: CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
     var name: String { self == .claude ? "Claude" : "Codex" }
+    var primaryAccount: QuotaAccount { self == .claude ? .claude : .codex }
     var command: String { self == .claude ? "claude" : "codex" }
+}
+
+// Quotas belong to sign-ins. Local activity and history still belong to providers.
+enum QuotaAccount: Hashable, Sendable {
+    case claude, codex
+    case additionalCodex(name: String, home: URL)
+
+    var name: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Personal"
+        case .additionalCodex(let name, _): name
+        }
+    }
+
+    var initial: String {
+        let first = name.prefix(1).uppercased()
+        return self != .codex && first == "P" ? "2" : first
+    }
 }
 
 struct QuotaWindow: Identifiable, Sendable {

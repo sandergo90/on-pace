@@ -57,9 +57,9 @@ enum CompactStyle {
         return cameraWidth + 2 * (notchSideWidth(for: cameraWidth) + shoulderWidth)
     }
 
-    func notchSideWidth(for cameraWidth: CGFloat) -> CGFloat {
+    func notchSideWidth(for cameraWidth: CGFloat, paired: Bool = false) -> CGFloat {
         // Reserve room for a three-digit percentage and its period beside the camera.
-        let readingWidth: CGFloat = 112
+        let readingWidth: CGFloat = paired ? 154 : 112
         let cameraInset: CGFloat = 4
         return max((Self.minimumNotchBodyWidth - cameraWidth) / 2,
                    Self.notchReadingInset + readingWidth + cameraInset)
@@ -152,14 +152,26 @@ struct EdgeLight: View {
     }
 
     private func notchContents(cameraWidth: CGFloat) -> some View {
-        let sideWidth = style.notchSideWidth(for: cameraWidth)
+        let extra = store.preferences.additionalCodexAccount
+        let sideWidth = style.notchSideWidth(for: cameraWidth, paired: onlyProvider == nil && extra != nil)
         return HStack(spacing: 0) {
-            reading(onlyProvider ?? .claude)
-                .padding(.leading, CompactStyle.notchReadingInset)
-                .frame(width: sideWidth, alignment: .leading)
+            Group {
+                if onlyProvider == .codex, extra != nil {
+                    accountReading(.codex, showSymbol: true)
+                } else {
+                    reading(onlyProvider ?? .claude)
+                }
+            }
+            .padding(.leading, CompactStyle.notchReadingInset)
+            .frame(width: sideWidth, alignment: .leading)
             Color.clear.frame(width: cameraWidth)
             Group {
-                if let onlyProvider {
+                if let extra, onlyProvider != .claude {
+                    HStack(spacing: 7) {
+                        if onlyProvider == nil { accountReading(.codex) }
+                        accountReading(extra, showSymbol: true)
+                    }
+                } else if let onlyProvider {
                     if let reset = reset(for: onlyProvider) { resetReading(reset, provider: onlyProvider) }
                 } else {
                     reading(.codex, mirrored: true)
@@ -173,7 +185,14 @@ struct EdgeLight: View {
 
     private var pillContents: some View {
         HStack(spacing: 12) {
-            if let onlyProvider {
+            if let extra = store.preferences.additionalCodexAccount, onlyProvider != .claude {
+                if onlyProvider == nil && !store.state(for: .claude).isDisconnected {
+                    reading(.claude)
+                    divider
+                }
+                accountReading(.codex)
+                accountReading(extra, showSymbol: true)
+            } else if let onlyProvider {
                 reading(onlyProvider)
                 if let reset = reset(for: onlyProvider) {
                     divider
@@ -191,12 +210,31 @@ struct EdgeLight: View {
         .fixedSize()
     }
 
+    private func accountReading(_ account: QuotaAccount, showSymbol: Bool = false) -> some View {
+        let reading = store.state(for: account).reading
+        return HStack(spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(account.initial)
+                    .foregroundStyle(Provider.codex.tint)
+                    .font(.system(size: 11, weight: .bold))
+                if let quota = reading?.compactQuota {
+                    percentage(quota)
+                } else {
+                    Text("—").foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            if showSymbol { ToolSymbol(provider: .codex, size: Self.logoSize) }
+        }
+        .fixedSize()
+        .opacity(reading?.isStale(at: now) == true ? 0.4 : 1)
+    }
+
     private var divider: some View {
         Rectangle().fill(.white.opacity(0.16)).frame(width: 1, height: 12)
     }
 
     private func reading(_ provider: Provider, mirrored: Bool = false) -> some View {
-        let state = store.state(for: provider)
+        let state = store.state(for: provider.primaryAccount)
         return HStack(spacing: 7) {
             if !state.isDisconnected {
                 if !mirrored { ToolSymbol(provider: provider, size: Self.logoSize) }
@@ -212,7 +250,7 @@ struct EdgeLight: View {
     }
 
     private func reset(for provider: Provider) -> CompactQuotaReset? {
-        let state = store.state(for: provider)
+        let state = store.state(for: provider.primaryAccount)
         return state.isDisconnected ? nil : state.reading?.compactQuota?.compactReset(at: now)
     }
 
@@ -276,28 +314,35 @@ struct EdgeLight: View {
         }
         .overlay {
             if animateHighlights && !reduceMotion {
-                ResetRipple(provider: provider, mirrored: mirrored, reset: store.compactQuotaResets[provider])
+                ResetRipple(provider: provider, mirrored: mirrored, reset: store.compactQuotaResets[provider.primaryAccount])
             }
         }
         .accessibilityHidden(true)
     }
 
     private func stale(_ provider: Provider) -> Bool {
-        store.state(for: provider).reading?.isStale(at: now) == true
+        store.state(for: provider.primaryAccount).reading?.isStale(at: now) == true
+    }
+
+    private func description(for account: QuotaAccount, name: String, showReset: Bool = false) -> String {
+        guard let reading = store.state(for: account).reading, let quota = reading.compactQuota else {
+            return "\(name) usage unavailable"
+        }
+        let stale = reading.isStale(at: now)
+        let age = stale ? ", last known reading" : ""
+        let period = quota.durationMinutes == 300 ? "5-hour session" : "weekly limit"
+        let reset = showReset ? quota.compactReset(at: now).map { ", \($0.spoken)" } ?? "" : ""
+        let forecast = stale ? "" : quota.pace(at: now)?.accessibilitySuffix ?? ""
+        return "\(name) \(quota.percentage) of \(period)\(age)\(reset)\(forecast)"
     }
 
     var accessibilitySummary: String {
-        let connected = store.preferences.enabledProviders.filter { !store.state(for: $0).isDisconnected }
-        let descriptions = connected.map { provider in
-            guard let quota = store.state(for: provider).reading?.compactQuota else {
-                return "\(provider.name) usage unavailable"
+        let descriptions = store.preferences.enabledProviders.flatMap { provider -> [String] in
+            if provider == .codex, let extra = store.preferences.additionalCodexAccount {
+                return [QuotaAccount.codex, extra].map { description(for: $0, name: "Codex " + $0.name) }
             }
-            let isStale = stale(provider)
-            let age = isStale ? ", last known reading" : ""
-            let period = quota.durationMinutes == 300 ? "5-hour session" : "weekly limit"
-            let reset = onlyProvider == provider ? self.reset(for: provider).map { ", \($0.spoken)" } ?? "" : ""
-            let forecast = isStale ? "" : quota.pace(at: now)?.accessibilitySuffix ?? ""
-            return "\(provider.name) \(quota.percentage) of \(period)\(age)\(reset)\(forecast)"
+            guard !store.state(for: provider.primaryAccount).isDisconnected else { return [] }
+            return [description(for: provider.primaryAccount, name: provider.name, showReset: onlyProvider != nil)]
         }
         let readings = descriptions.isEmpty ? "no readings" : descriptions.joined(separator: ", ")
         return "AI usage: \(readings)." + (action == nil ? "" : " Show details")

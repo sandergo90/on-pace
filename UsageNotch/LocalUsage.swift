@@ -141,6 +141,11 @@ actor LocalUsageReader {
         return (files, LocalUsageSnapshot(values: values, days: days, at: now))
     }
 
+    static var codexHome: URL {
+        ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+    }
+
     static func roots(for provider: Provider) -> [URL] {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -149,7 +154,7 @@ actor LocalUsageReader {
             let base = env["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".claude")
             return [base.appendingPathComponent("projects")]
         case .codex:
-            let base = env["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".codex")
+            let base = codexHome
             return [base.appendingPathComponent("sessions"), base.appendingPathComponent("archived_sessions")]
         }
     }

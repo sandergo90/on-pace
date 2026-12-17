@@ -4,8 +4,8 @@ import Observation
 @MainActor @Observable
 final class UsageStore {
     let preferences: UsagePreferences
-    private var states: [Provider: UsageState] = [:]
-    private(set) var compactQuotaResets: [Provider: Date] = [:]
+    private var states: [QuotaAccount: UsageState] = [:]
+    private(set) var compactQuotaResets: [QuotaAccount: Date] = [:]
     private(set) var history: LocalUsageSnapshot?
     private let priceStore = TokenPriceStore()
     private let historyReader = LocalUsageReader()
@@ -18,8 +18,8 @@ final class UsageStore {
         self.preferences = preferences
     }
 
-    func state(for provider: Provider) -> UsageState {
-        states[provider] ?? .loading
+    func state(for account: QuotaAccount) -> UsageState {
+        states[account] ?? .loading
     }
 
     var lastUpdated: Date? {
@@ -34,28 +34,30 @@ final class UsageStore {
         guard refreshTask == nil else { return }
         isRefreshing = true
         refreshTask = Task { [weak self] in
-            await withTaskGroup(of: (Provider, Result<UsageReading, UsageFailure>).self) { group in
-                for provider in Provider.allCases {
+            await withTaskGroup(of: (QuotaAccount, Result<UsageReading, UsageFailure>).self) { group in
+                var accounts = Provider.allCases.map(\.primaryAccount)
+                if let extra = self?.preferences.additionalCodexAccount { accounts.append(extra) }
+                for account in accounts {
                     group.addTask {
                         let result = await withCheckedContinuation { continuation in
                             DispatchQueue.global(qos: .utility).async {
-                                continuation.resume(returning: QuotaSources.read(provider))
+                                continuation.resume(returning: QuotaSources.read(account))
                             }
                         }
-                        return (provider, result)
+                        return (account, result)
                     }
                 }
-                for await (provider, result) in group {
+                for await (account, result) in group {
                     guard let self else { continue }
                     switch result {
                     case .success(let reading):
-                        self.record(reading, for: provider)
+                        self.record(reading, for: account)
                     case .failure(let failure):
                         let previous = switch failure {
                         case .signInRequired, .noQuota: nil as UsageReading?
-                        case .commandMissing, .timedOut, .unavailable: self.state(for: provider).reading
+                        case .commandMissing, .timedOut, .unavailable: self.state(for: account).reading
                         }
-                        self.states[provider] = .unavailable(failure, previous: previous)
+                        self.states[account] = .unavailable(failure, previous: previous)
                     }
                 }
             }
@@ -64,11 +66,11 @@ final class UsageStore {
         }
     }
 
-    func record(_ reading: UsageReading, for provider: Provider) {
-        if let previous = state(for: provider).reading, reading.didResetCompactQuota(since: previous) {
-            compactQuotaResets[provider] = reading.fetchedAt
+    func record(_ reading: UsageReading, for account: QuotaAccount) {
+        if let previous = state(for: account).reading, reading.didResetCompactQuota(since: previous) {
+            compactQuotaResets[account] = reading.fetchedAt
         }
-        states[provider] = .current(reading)
+        states[account] = .current(reading)
     }
 
     func logsChanged() {

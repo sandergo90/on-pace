@@ -4,6 +4,7 @@ import Observation
 @MainActor @Observable
 final class UsagePreferences {
     @ObservationIgnored private let defaults: UserDefaults
+    let additionalCodexAccount: QuotaAccount?
     private(set) var enabledProviders: [Provider]
     var opensOnHover: Bool {
         didSet { defaults.set(!opensOnHover, forKey: "opensOnClickOnly") }
@@ -16,6 +17,15 @@ final class UsagePreferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        if let config = defaults.dictionary(forKey: "additionalCodexAccount") as? [String: String],
+           let name = config["name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty, name.lowercased() != "personal",
+           let path = config["home"], path.hasPrefix("/"),
+           URL(fileURLWithPath: path).resolvingSymlinksInPath() != LocalUsageReader.codexHome.resolvingSymlinksInPath() {
+            additionalCodexAccount = .additionalCodex(name: name, home: URL(fileURLWithPath: path))
+        } else {
+            additionalCodexAccount = nil
+        }
         let saved = defaults.stringArray(forKey: "enabledProviders")
         let enabled = Provider.allCases.filter { saved?.contains($0.command) ?? true }
         enabledProviders = enabled.isEmpty ? Provider.allCases : enabled
