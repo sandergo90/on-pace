@@ -17,7 +17,6 @@ enum UsageNotchApp {
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = UsageStore()
     private var notch: NotchPanel?
-    private var watcher: UsageLogWatcher?
     private var refreshTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -25,7 +24,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         notch?.installMainMenu()
         notch?.reposition()
         notch?.playFirstLaunchMark()
-        watcher = UsageLogWatcher { [weak store] in store?.logsChanged() }
         refresh()
 
         NotificationCenter.default.addObserver(
@@ -43,14 +41,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         refreshTimer?.invalidate()
-        watcher?.stop()
+        store.stopWatching()
         notch?.stopMonitoringMouse()
         CLIConnection.stopAll()
     }
 
     @objc private func screenChanged() { notch?.reposition() }
     @objc private func refresh() {
-        watcher?.updateRoots()
         store.refresh()
     }
     @objc private func wokeUp() {

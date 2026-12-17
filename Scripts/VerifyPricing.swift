@@ -26,7 +26,7 @@ struct VerifyPricing {
         try (lines.joined(separator: "\n") + "\n").write(to: sessions.appending(path: "meter.jsonl"),
                                                          atomically: true, encoding: .utf8)
         func value(_ store: TokenPriceStore) async -> Double? {
-            let history = await reader.read(prices: store.current())
+            let history = await reader.read(prices: store.current(), codexHomes: [directory])
             let days = history.values[.codex]!.daily.filter { $0.tokens > 0 }
             precondition(days.reduce(0) { $0 + $1.tokens } == 20_000)
             guard !days.contains(where: \.hasUnpricedUsage) else { return nil }
@@ -90,6 +90,22 @@ struct VerifyPricing {
         let saved = await TokenPriceStore(file: file).current()
         precondition(saved.checkedAt == nextDay)
         close(saved.price(for: "claude-example", at: nextDay)?.estimate(tokens), usd: 0.842)
+        let shared = directory.appending(path: "shared")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: shared.appending(path: "sessions"), withDestinationURL: sessions)
+        let other = directory.appending(path: "other")
+        let logs = other.appending(path: "sessions")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        try (event(at: nextDay, total: 45) + "\n").write(
+            to: logs.appending(path: "another.jsonl"), atomically: true, encoding: .utf8
+        )
+        let combined = await reader.read(prices: cached, codexHomes: [directory, shared, other])
+        precondition(combined.values[.codex]?.daily.reduce(0) { $0 + $1.tokens } == 20_045)
+        let hidden = await reader.read(prices: cached, codexHomes: [other])
+        precondition(hidden.values[.codex]?.daily.reduce(0) { $0 + $1.tokens } == 45)
+        let linkedOnly = await reader.read(prices: cached, codexHomes: [shared])
+        precondition(linkedOnly.values[.codex]?.daily.reduce(0) { $0 + $1.tokens } == 20_000)
+        print("Verified shared and independent session folders and hidden accounts.")
         print("Verified billing history, offline relaunch, daily refresh, partial feeds and cache tiers.")
     }
 

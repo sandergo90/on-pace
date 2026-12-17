@@ -106,8 +106,9 @@ struct NotchView: View {
     }
 
     private func card(_ provider: Provider, at now: Date) -> some View {
-        let state = store.state(for: provider.primaryAccount)
-        let extra = provider == .codex ? store.preferences.additionalCodexAccount : nil
+        let state = store.state(for: store.account(for: provider))
+        let accounts = store.preferences.accounts
+        let profiles = provider == .codex ? accounts.visible : []
         let reading = state.reading
         let stale = reading?.isStale(at: now) == true
         let activity = store.history?.values[provider]
@@ -120,8 +121,13 @@ struct NotchView: View {
                     Text(provider.name)
                         .font(.system(size: 15, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    if extra == nil, let plan = reading?.plan {
-                        Text(plan)
+                    if profiles.count > 2 {
+                        Label("\(profiles.count) accounts", systemImage: "chevron.up.chevron.down")
+                            .font(.system(size: 11)).foregroundStyle(secondary)
+                            .help("Scroll through accounts")
+                    } else if profiles.count < 2, let label = provider == .codex && accounts.showsNames
+                        ? profiles.first?.name : reading?.plan {
+                        Text(label)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(secondary)
                             .padding(.horizontal, 8)
@@ -146,12 +152,16 @@ struct NotchView: View {
                 }
                 .frame(height: 32)
 
-                if let extra {
-                    VStack(spacing: 12) {
-                        codexRow(.codex, at: now)
-                        Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
-                        codexRow(extra, at: now)
+                if profiles.count > 2 {
+                    ScrollView {
+                        accountRows(profiles, now: now)
+                            .padding(.trailing, 10)
                     }
+                    .frame(height: 164)
+                } else if profiles.count == 2 {
+                    accountRows(profiles, now: now)
+                } else if provider == .codex && profiles.isEmpty {
+                    Text("Show an account in Settings > Accounts.").font(.system(size: 12)).foregroundStyle(secondary)
                 } else if let reading {
                     VStack(alignment: .leading, spacing: 16) {
                         if let quota = reading.compactQuota {
@@ -193,8 +203,19 @@ struct NotchView: View {
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.07)).allowsHitTesting(false) }
     }
 
-    private func codexRow(_ account: QuotaAccount, at now: Date) -> some View {
-        let state = store.state(for: account)
+    private func accountRows(_ profiles: [ChatGPTAccount], now: Date) -> some View {
+        VStack(spacing: 12) {
+            ForEach(profiles) { profile in
+                if profile.id != profiles.first?.id {
+                    Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
+                }
+                codexRow(profile, at: now)
+            }
+        }
+    }
+
+    private func codexRow(_ account: ChatGPTAccount, at now: Date) -> some View {
+        let state = store.state(for: account.quota)
         let reading = state.reading
         let stale = reading?.isStale(at: now) == true
         let main = reading?.compactQuota ?? reading?.otherLimits.first

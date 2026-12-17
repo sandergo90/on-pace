@@ -75,11 +75,11 @@ actor LocalUsageReader {
 
     private var priceRevision: Int?
 
-    func read(prices: TokenPriceCatalog) async -> LocalUsageSnapshot {
+    func read(prices: TokenPriceCatalog, codexHomes: [URL]) async -> LocalUsageSnapshot {
         let cached = priceRevision == prices.revision ? cache : [:]
         let (files, snapshot) = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: Self.scan(cached: cached, prices: prices))
+                continuation.resume(returning: Self.scan(cached: cached, prices: prices, codexHomes: codexHomes))
             }
         }
         priceRevision = prices.revision
@@ -87,7 +87,7 @@ actor LocalUsageReader {
         return snapshot
     }
 
-    private static func scan(cached: [URL: MeteredFile], prices: TokenPriceCatalog) -> ([URL: MeteredFile], LocalUsageSnapshot) {
+    private static func scan(cached: [URL: MeteredFile], prices: TokenPriceCatalog, codexHomes: [URL]) -> ([URL: MeteredFile], LocalUsageSnapshot) {
         let now = Date.now
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
@@ -101,7 +101,7 @@ actor LocalUsageReader {
 
         for provider in Provider.allCases {
             var events: [String: TokenEvent] = [:]
-            for root in roots(for: provider) {
+            for root in roots(for: provider, codexHomes: codexHomes) {
                 guard let contents = fileManager.enumerator(
                     at: root, includingPropertiesForKeys: keys,
                     options: [.skipsHiddenFiles, .skipsPackageDescendants]
@@ -146,7 +146,7 @@ actor LocalUsageReader {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
     }
 
-    static func roots(for provider: Provider) -> [URL] {
+    static func roots(for provider: Provider, codexHomes: [URL]) -> [URL] {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser
         switch provider {
@@ -154,8 +154,10 @@ actor LocalUsageReader {
             let base = env["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".claude")
             return [base.appendingPathComponent("projects")]
         case .codex:
-            let base = codexHome
-            return [base.appendingPathComponent("sessions"), base.appendingPathComponent("archived_sessions")]
+            let paths = codexHomes.flatMap { base in
+                ["sessions", "archived_sessions"].map { base.appendingPathComponent($0).resolvingSymlinksInPath() }
+            }
+            return Array(Set(paths)).sorted { $0.path < $1.path }
         }
     }
 }

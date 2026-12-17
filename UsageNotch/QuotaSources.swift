@@ -5,9 +5,7 @@ enum QuotaSources {
         do {
             let (windows, plan) = switch account {
             case .claude: try claudeQuota()
-            case .codex: try codexQuota(home: LocalUsageReader.codexHome)
-            case .additionalCodex(_, let home):
-                try codexQuota(home: home)
+            case .codex(let home): try codexQuota(home: home)
             }
             guard let reading = UsageReading(windows: windows, plan: plan) else { return .failure(.unavailable) }
             return .success(reading)

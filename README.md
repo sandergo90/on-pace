@@ -44,15 +44,15 @@ Use macOS 14 or later on a Mac with Apple silicon or an Intel processor. Install
 - In **Settings > Providers**, choose which providers appear in the notch, panel, and history. At least one stays on.
 - In **Settings > General > Display**, choose the primary display or a specific monitor. The app remembers your choice and uses the primary display when that monitor is disconnected.
 
-### Second ChatGPT account
+### ChatGPT accounts
 
-On pace. reads one optional extra account at launch. It does not scan your Mac for profiles. If you use a second signed-in Codex home, quit On pace. and set its display name and absolute path in Terminal. For example, to show **Personal** and **Work** together, run the following and reopen the app.
+Open **Settings > Accounts** to manage ChatGPT subscriptions. On pace. checks your primary Codex home (`CODEX_HOME` or `~/.codex`) and looks for `~/.codex` and `~/.codex-*` folders with an `auth.json` file at launch and every minute. Choose **Scan Now** to refresh immediately. The Codex CLI checks each sign-in.
 
-```sh
-defaults write be.kodeus.UsageNotch additionalCodexAccount -dict name Work home "$HOME/.codex-work"
-```
+- Use the pencil to rename an account. Names are local to On pace.
+- Use the switch to hide an account. To hide ChatGPT entirely, turn it off in **Providers**.
+- Choose **Add Account…** for a signed-in Codex folder elsewhere. Select the folder containing `auth.json`. To forget a manually added folder, click its pencil and choose **Remove**. Your files stay in place.
 
-Each account has its own percentage, period, and reset time. The primary account uses `CODEX_HOME` or `~/.codex`. Activity, token counts, and API values come from the primary home only, so shared session logs count once. To return to a single account, run `defaults delete be.kodeus.UsageNotch additionalCodexAccount` and reopen the app.
+Each account has its own limits and reset times. With more than two shown, scroll inside the ChatGPT panel to see them all. Activity, token counts, and API values combine the visible folders. Accounts that share a session directory share its history, which counts once.
 
 ## Usage data
 
