@@ -75,6 +75,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
     )
     private let surface = NotchSurface()
+    private var overlay = StationaryOverlay()
     private let presentation = NotchPresentation()
     private lazy var updateController = SPUStandardUpdaterController(
         startingUpdater: false, updaterDelegate: nil, userDriverDelegate: self
@@ -84,6 +85,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     private var placement: Placement?
     private var measurement: Task<Void, Never>?
     private var menuOwner: pid_t?
+    private static let movementKey = "strip-placement"
     private var compactWidth: CGFloat = 0
     private var hoverTask: Task<Void, Never>?
     private var displayLink: CADisplayLink?
@@ -133,6 +135,8 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     func stopMonitoringMouse() {
         measurement?.cancel()
         stopTrackingShape()
+        panel.orderOut(nil)
+        overlay = nil
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         globalMouseMonitor = nil
@@ -161,18 +165,22 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         presentation.hasAccessibilityAccess = AXIsProcessTrusted()
         guard presentation.hasAccessibilityAccess, let menu = placement?.menu,
               let owner = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier else {
+            menuOwner = nil
             applyWidth(0)
             return
         }
+        // Yield the menu immediately, but don't lay out an intermediate pill while measuring.
         if owner != menuOwner {
-            menuOwner = owner
-            applyWidth(0)
+            menuOwner = nil
+            updatePointer()
         }
         measurement = Task { [weak self] in
             let width = await menu.measure(owner: owner)
-            guard !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled else { return }
             let current = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
-            self?.applyWidth(current == owner ? width : 0)
+            self.menuOwner = current == owner ? owner : nil
+            self.applyWidth(current == owner ? width : 0)
+            self.updatePointer()
         }
     }
 
@@ -190,10 +198,10 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         }
         let placement = Placement(screen, presentation: presentation, pillWidth: compactWidth)
         guard placement != self.placement else { return }
+        let previous = self.placement
         hoverTask?.cancel()
         stopTrackingShape()
         self.placement = placement
-        compactWidth = 0
         inside = false
         presentation.animates = false
         presentation.expanded = pinned || (expanded && opensOnHover)
@@ -215,6 +223,18 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         surface.install(host)
         showShape(on: placement, animated: false)
         panel.orderFrontRegardless()
+        overlay?.pin(panel)
+        surface.layer?.removeAnimation(forKey: Self.movementKey)
+        if let previous, previous.menu == placement.menu, previous.top != placement.top,
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            // Keep the readings visible when a longer app menu needs the top row.
+            let slide = CABasicAnimation(keyPath: "transform.translation.y")
+            slide.fromValue = min(previous.top - placement.top, 6)
+            slide.toValue = 0
+            slide.duration = 0.24
+            slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            surface.layer?.add(slide, forKey: Self.movementKey)
+        }
         updatePointer()
         scheduleHover()
     }
@@ -239,19 +259,28 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         guard let placement else { return }
         let screenPoint = NSEvent.mouseLocation
         // A fast move can leave the pointer exactly on the screen's top edge.
-        let hit = NSMouseInRect(screenPoint, panel.frame, false) && surface.contains(panel.convertPoint(fromScreen: screenPoint))
-        // Let system popovers open above the pinned panel. Only the strip needs menu-bar level for clicks.
+        let inStripRow = screenPoint.y >= placement.top - placement.compactStyle.height
+        let waitingForMenu = menuOwner == nil && !placement.isBelowMenu && inStripRow
+        let hit = !waitingForMenu && NSMouseInRect(screenPoint, panel.frame, false)
+            && surface.contains(panel.convertPoint(fromScreen: screenPoint))
+        // A measured strip stays readable while the system status items slide past.
+        // Yield to the new menu until its bounds are known, and to open popovers.
+        let onStrip = hit && inStripRow
         if panel.level != .normal {
-            let onStrip = hit && screenPoint.y >= placement.top - placement.compactStyle.height
-            let level: NSWindow.Level = onStrip ? .statusBar : (expanded ? .floating : .mainMenu)
-            if panel.level != level {
-                panel.level = level
-                if onStrip && presentation.hasAccessibilityAccess { refreshMenuBar() }
+            let level: NSWindow.Level
+            if expanded && !onStrip {
+                level = .floating
+            } else if menuOwner != nil && !placement.isBelowMenu {
+                level = .init(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+            } else {
+                level = onStrip ? .statusBar : .mainMenu
             }
+            if panel.level != level { panel.level = level }
         }
         if panel.ignoresMouseEvents == hit { panel.ignoresMouseEvents = !hit }
         guard inside != hit else { return }
         inside = hit
+        if onStrip && presentation.hasAccessibilityAccess { refreshMenuBar() }
         scheduleHover()
     }
 
@@ -275,6 +304,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     private func setExpanded(_ expanded: Bool) {
         guard let placement, expanded != self.expanded else { return }
         let animated = panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        surface.layer?.removeAnimation(forKey: Self.movementKey)
         presentation.animates = animated
         presentation.expanded = expanded
         showShape(on: placement, animated: animated)
@@ -512,9 +542,75 @@ private final class NotchHostingView: NSHostingView<NotchView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// AppKit's stationary flag applies to Mission Control, but the compositor still
+/// translates the window during Space swipes. Use a single application-owned
+/// overlay when SkyLight supports it, otherwise keep AppKit's all-Spaces panel.
+@MainActor
+private final class StationaryOverlay {
+    private typealias MainConnection = @convention(c) () -> Int32
+    private typealias Create = @convention(c) (Int32, Int32, CFDictionary?) -> UInt64
+    private typealias SetLevel = @convention(c) (Int32, UInt64, Int32) -> Int32
+    private typealias Visibility = @convention(c) (Int32, CFArray) -> Void
+    private typealias Attach = @convention(c) (Int32, UInt64, CFArray, Int32) -> Int32
+    private typealias Destroy = @convention(c) (Int32, UInt64) -> Void
+
+    private let connection: Int32
+    private let space: UInt64
+    private let attach: Attach
+    private let hide: Visibility
+    private let destroy: Destroy
+
+    init?() {
+        guard let process = dlopen(nil, RTLD_LAZY) else { return nil }
+        defer { dlclose(process) }
+        func resolve<F>(_ name: String, as type: F.Type) -> F? {
+            guard let symbol = dlsym(process, name) else { return nil }
+            return unsafeBitCast(symbol, to: type)
+        }
+        guard let main = resolve("SLSMainConnectionID", as: MainConnection.self),
+              let create = resolve("SLSSpaceCreate", as: Create.self),
+              let setLevel = resolve("SLSSpaceSetAbsoluteLevel", as: SetLevel.self),
+              let show = resolve("SLSShowSpaces", as: Visibility.self),
+              let hide = resolve("SLSHideSpaces", as: Visibility.self),
+              let destroy = resolve("SLSSpaceDestroy", as: Destroy.self),
+              let attach = resolve("SLSSpaceAddWindowsAndRemoveFromSpaces", as: Attach.self) else { return nil }
+
+        let connection = main()
+        guard connection != 0 else { return nil }
+        let space = create(connection, 1, nil) // Application-owned overlay.
+        guard space > 0, space < UInt32.max else { return nil }
+        guard setLevel(connection, space, 0) == 0 else {
+            destroy(connection, space)
+            return nil
+        }
+        self.connection = connection
+        self.space = space
+        self.attach = attach
+        self.hide = hide
+        self.destroy = destroy
+        show(connection, [space] as CFArray)
+    }
+
+    func pin(_ panel: NSPanel) {
+        // Replace ordinary, other and implicit Space memberships for this window only.
+        _ = attach(connection, space, [panel.windowNumber] as CFArray, 7)
+    }
+
+    deinit {
+        hide(connection, [space] as CFArray)
+        destroy(connection, space)
+    }
+}
+
 private final class PassivePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    // Placement already accounts for the menu. AppKit otherwise pushes floating panels
+    // down a second time when the desktop transition finishes.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 private struct Placement: Equatable {
@@ -523,6 +619,7 @@ private struct Placement: Equatable {
     let compactStyle: CompactStyle
     let detailSize: CGSize
     let menu: MenuBarSpace
+    let isBelowMenu: Bool
 
     var frame: NSRect {
         let width = detailSize.width + 2 * NotchShape.shadowSide
@@ -544,10 +641,10 @@ private struct Placement: Equatable {
         let menuFrame = CGRect(x: screen.frame.minX, y: CGDisplayBounds(CGMainDisplayID()).height - screen.frame.maxY,
                                width: screen.frame.width, height: menuHeight)
         menu = MenuBarSpace(frame: menuFrame, centerX: centerX)
-        let belowMenu = !style.fits(in: presentation.availableWidth, pillWidth: pillWidth,
-                                    readingWidth: presentation.readingWidth)
-        compactStyle = belowMenu ? .pill : style
-        top = screen.frame.maxY - (belowMenu ? menuHeight : 0)
+        isBelowMenu = !style.fits(in: presentation.availableWidth, pillWidth: pillWidth,
+                                  readingWidth: presentation.readingWidth)
+        compactStyle = isBelowMenu ? .pill : style
+        top = screen.frame.maxY - (isBelowMenu ? menuHeight : 0)
         detailSize = CGSize(width: min(NotchShape.expandedWidth, screen.frame.width - 20),
                             height: min(NotchShape.expandedHeight, top - screen.frame.minY - compactStyle.height))
     }
