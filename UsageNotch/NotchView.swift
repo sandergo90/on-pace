@@ -3,11 +3,12 @@ import SwiftUI
 struct NotchView: View {
     let store: UsageStore
     let compactStyle: CompactStyle
-    let detailWidth: CGFloat
+    let detailSize: CGSize
     let presentation: NotchPresentation
     let togglePin: () -> Void
     let openSettings: () -> Void
     let compactWidthChanged: (CGFloat) -> Void
+    var readingWidthChanged: (CGFloat) -> Void = { _ in }
 
     private var expanded: Bool { presentation.expanded }
     private var pinned: Bool { presentation.pinned }
@@ -18,20 +19,24 @@ struct NotchView: View {
         TimelineView(.periodic(from: .now, by: expanded ? 1 : 5)) { timeline in
             ZStack(alignment: .top) {
                 compact(at: timeline.date)
-                    .opacity(expanded ? 0 : 1)
-                    .animation(presentation.animates ? .easeOut(duration: 0.13).delay(expanded ? 0 : 0.07) : nil,
-                               value: expanded)
-                    .allowsHitTesting(!expanded)
-                    .accessibilityHidden(expanded)
 
-                details(at: timeline.date)
-                    .frame(width: detailWidth, height: NotchShape.expandedHeight, alignment: .top)
-                    .offset(y: expanded ? 0 : 8)
-                    .opacity(expanded ? 1 : 0)
-                    .animation(presentation.animates ? .easeOut(duration: expanded ? 0.19 : 0.11)
-                        .delay(expanded ? 0.075 : 0) : nil, value: expanded)
-                    .allowsHitTesting(expanded)
-                    .accessibilityHidden(!expanded)
+                Group {
+                    if detailSize.height < NotchShape.expandedHeight {
+                        ScrollView {
+                            details(at: timeline.date).frame(height: NotchShape.expandedHeight)
+                        }
+                    } else {
+                        details(at: timeline.date)
+                    }
+                }
+                .frame(width: detailSize.width, height: detailSize.height, alignment: .top)
+                .padding(.top, compactStyle.height)
+                .offset(y: expanded ? 0 : 8)
+                .opacity(expanded ? 1 : 0)
+                .animation(presentation.animates ? .easeOut(duration: expanded ? 0.19 : 0.11)
+                    .delay(expanded ? 0.075 : 0) : nil, value: expanded)
+                .allowsHitTesting(expanded)
+                .accessibilityHidden(!expanded)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -41,7 +46,13 @@ struct NotchView: View {
     }
 
     private func compact(at now: Date) -> some View {
-        EdgeLight(store: store, style: compactStyle, now: now, animateHighlights: !expanded, action: togglePin)
+        let strip = EdgeLight(store: store, style: compactStyle, now: now, availableWidth: presentation.availableWidth,
+                              animateHighlights: !expanded, action: togglePin)
+        return strip
+            .background {
+                strip.minimumReadings.hidden()
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width.rounded(.up) }, action: readingWidthChanged)
+            }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: compactWidthChanged)
             .opacity(presentation.showsLaunchMark ? 0 : 1)
             .overlay(alignment: .leading) {
