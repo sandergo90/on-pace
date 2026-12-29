@@ -20,7 +20,59 @@ extension NSScreen {
     }
 }
 
-enum CompactStyle {
+/// Global screen coordinates with the origin at the top left of the primary display.
+struct MenuBarSpace: Equatable {
+    let frame: CGRect
+    let centerX: CGFloat
+
+    func availableWidth(applicationMenus: [CGRect], statusItems: [CGRect]) -> CGFloat {
+        let visibleMenus = applicationMenus.filter(frame.intersects)
+        guard !visibleMenus.isEmpty else { return 0 }
+        let items = visibleMenus + statusItems.filter(frame.intersects)
+        let clearance = items.reduce(frame.width / 2) { space, item in
+            min(space, max(item.minX - centerX, centerX - item.maxX))
+        }
+        // Leave two points between the outer shoulder and the nearest clickable menu.
+        return max(0, floor(2 * (clearance - 2)))
+    }
+
+    /// Accessibility calls can wait on another app. Keep them off the main thread.
+    func measure(owner: pid_t) async -> CGFloat {
+        guard let menus = Self.applicationMenus(owner: owner),
+              let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        else { return 0 }
+        let statusItems = windows.compactMap { window -> CGRect? in
+            guard window[kCGWindowLayer as String] as? CGWindowLevel == CGWindowLevelForKey(.statusWindow),
+                  window[kCGWindowOwnerPID as String] as? pid_t != ProcessInfo.processInfo.processIdentifier,
+                  let bounds = window[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        }
+        return availableWidth(applicationMenus: menus, statusItems: statusItems)
+    }
+
+    private static func applicationMenus(owner: pid_t) -> [CGRect]? {
+        let app = AXUIElementCreateApplication(owner)
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            AXUIElementSetMessagingTimeout(element, 0.1)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+            return value
+        }
+        guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+              let items = attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+        var frames: [CGRect] = []
+        for item in items {
+            var frame = CGRect.zero
+            guard !Task.isCancelled,
+                  let value = attribute(item, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
+                  AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
+            frames.append(frame)
+        }
+        return frames
+    }
+}
+
+enum CompactStyle: Equatable {
     case notch(cameraWidth: CGFloat, height: CGFloat)
     case pill
 
@@ -52,17 +104,24 @@ enum CompactStyle {
         }
     }
 
-    var notchWidth: CGFloat? {
-        guard case .notch(let cameraWidth, _) = self else { return nil }
-        return cameraWidth + 2 * (notchSideWidth(for: cameraWidth) + shoulderWidth)
+    static let narrowInset: CGFloat = 10
+    static let cameraInset: CGFloat = 4
+
+    func fits(in availableWidth: CGFloat, pillWidth: CGFloat, readingWidth: CGFloat) -> Bool {
+        switch self {
+        case .notch(let camera, _):
+            let wing = shoulderWidth + Self.narrowInset + readingWidth + Self.cameraInset
+            return availableWidth >= camera + 2 * wing
+        case .pill:
+            return pillWidth > 0 && pillWidth <= availableWidth
+        }
     }
 
-    func notchSideWidth(for cameraWidth: CGFloat, paired: Bool = false) -> CGFloat {
-        // Reserve room for a three-digit percentage and its period beside the camera.
+    func notchSideWidth(for cameraWidth: CGFloat, paired: Bool, availableWidth: CGFloat) -> CGFloat {
         let readingWidth: CGFloat = paired ? 154 : 112
-        let cameraInset: CGFloat = 4
-        return max((Self.minimumNotchBodyWidth - cameraWidth) / 2,
-                   Self.notchReadingInset + readingWidth + cameraInset)
+        let preferred = max((Self.minimumNotchBodyWidth - cameraWidth) / 2,
+                            Self.notchReadingInset + readingWidth + Self.cameraInset)
+        return min(preferred, max(0, (availableWidth - cameraWidth) / 2 - shoulderWidth))
     }
 
     var shoulderWidth: CGFloat {
@@ -116,6 +175,7 @@ struct EdgeLight: View {
     let store: UsageStore
     let style: CompactStyle
     let now: Date
+    var availableWidth: CGFloat = .infinity
     var animateHighlights = true
     var action: (() -> Void)? = nil
 
@@ -151,44 +211,67 @@ struct EdgeLight: View {
         .frame(height: style.height)
     }
 
+    // Measure both sides even when showing the pill, so the strip can return as soon as it fits.
+    var minimumReadings: some View {
+        ZStack {
+            leftReading(condensed: true)
+            rightReading(condensed: true)
+        }
+        .fixedSize()
+    }
+
     private func notchContents(cameraWidth: CGFloat) -> some View {
-        let profiles = store.preferences.accounts.visible
-        let sideWidth = style.notchSideWidth(for: cameraWidth, paired: onlyProvider == nil && profiles.count > 1)
+        let paired = onlyProvider == nil && store.preferences.accounts.visible.count > 1
+        let preferred = style.notchSideWidth(for: cameraWidth, paired: paired, availableWidth: .infinity)
+        let sideWidth = style.notchSideWidth(for: cameraWidth, paired: paired, availableWidth: availableWidth)
+        let inset = sideWidth < preferred ? CompactStyle.narrowInset : CompactStyle.notchReadingInset
         return HStack(spacing: 0) {
-            Group {
-                if onlyProvider == .codex, profiles.count > 1 {
-                    accountReading(profiles[0], showSymbol: true)
-                } else {
-                    reading(onlyProvider ?? .claude)
-                }
+            ViewThatFits(in: .horizontal) {
+                leftReading(condensed: false).fixedSize()
+                leftReading(condensed: true).fixedSize()
             }
-            .padding(.leading, CompactStyle.notchReadingInset)
+            .padding(.leading, inset)
+            .padding(.trailing, CompactStyle.cameraInset)
             .frame(width: sideWidth, alignment: .leading)
             Color.clear.frame(width: cameraWidth)
-            Group {
-                if profiles.count > 1, onlyProvider != .claude {
-                    HStack(spacing: 7) {
-                        if onlyProvider == nil {
-                            accountReading(profiles[0])
-                        }
-                        if profiles.count == 2 || onlyProvider == .codex {
-                            accountReading(profiles[1])
-                        }
-                        if profiles.count > 2 {
-                            overflow(profiles.count - (onlyProvider == nil ? 1 : 2))
-                        }
-                        ToolSymbol(provider: .codex, size: Self.logoSize)
-                    }
-                } else if let onlyProvider {
-                    if let reset = reset(for: onlyProvider) { resetReading(reset, provider: onlyProvider) }
-                } else {
-                    reading(.codex, mirrored: true)
-                }
+            ViewThatFits(in: .horizontal) {
+                rightReading(condensed: false).fixedSize()
+                rightReading(condensed: true).fixedSize()
             }
-            .padding(.trailing, CompactStyle.notchReadingInset)
+            .padding(.leading, CompactStyle.cameraInset)
+            .padding(.trailing, inset)
             .frame(width: sideWidth, alignment: .trailing)
         }
         .padding(.horizontal, style.shoulderWidth)
+    }
+
+    @ViewBuilder private func leftReading(condensed: Bool) -> some View {
+        let profiles = store.preferences.accounts.visible
+        if onlyProvider == .codex, profiles.count > 1 {
+            accountReading(profiles[0], showSymbol: !condensed)
+        } else {
+            reading(onlyProvider ?? .claude, showBar: !condensed)
+        }
+    }
+
+    @ViewBuilder private func rightReading(condensed: Bool) -> some View {
+        let profiles = store.preferences.accounts.visible
+        if profiles.count > 1, onlyProvider != .claude {
+            HStack(spacing: condensed ? 4 : 7) {
+                accountReadings(profiles)
+                if !condensed { ToolSymbol(provider: .codex, size: Self.logoSize) }
+            }
+        } else if let onlyProvider {
+            if let reset = reset(for: onlyProvider) { resetReading(reset, provider: onlyProvider) }
+        } else {
+            reading(.codex, mirrored: true, showBar: !condensed)
+        }
+    }
+
+    @ViewBuilder private func accountReadings(_ profiles: [ChatGPTAccount]) -> some View {
+        if onlyProvider == nil { accountReading(profiles[0]) }
+        if profiles.count == 2 || onlyProvider == .codex { accountReading(profiles[1]) }
+        if profiles.count > 2 { overflow(profiles.count - (onlyProvider == nil ? 1 : 2)) }
     }
 
     private var pillContents: some View {
@@ -250,14 +333,14 @@ struct EdgeLight: View {
         Rectangle().fill(.white.opacity(0.16)).frame(width: 1, height: 12)
     }
 
-    private func reading(_ provider: Provider, mirrored: Bool = false) -> some View {
+    private func reading(_ provider: Provider, mirrored: Bool = false, showBar: Bool = true) -> some View {
         let state = store.state(for: store.account(for: provider))
         return HStack(spacing: 7) {
             if !state.isDisconnected {
                 if !mirrored { ToolSymbol(provider: provider, size: Self.logoSize) }
                 if let quota = state.reading?.compactQuota {
                     if mirrored { percentage(quota) }
-                    bar(quota, provider: provider, mirrored: mirrored)
+                    if showBar { bar(quota, provider: provider, mirrored: mirrored) }
                     if !mirrored { percentage(quota) }
                 }
                 if mirrored { ToolSymbol(provider: provider, size: Self.logoSize) }

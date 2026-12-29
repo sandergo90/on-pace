@@ -78,10 +78,11 @@ enum VerifyDesign {
         }
         let presentation = NotchPresentation()
         presentation.expanded = true
-        func panel(_ style: CompactStyle = .previewNotch, source: UsageStore? = nil) -> some View {
-            NotchView(store: source ?? store, compactStyle: style, detailWidth: NotchShape.expandedWidth,
+        presentation.availableWidth = .infinity
+        func panel(_ style: CompactStyle = .previewNotch, source: UsageStore? = nil, height: CGFloat = NotchShape.expandedHeight) -> some View {
+            NotchView(store: source ?? store, compactStyle: style, detailSize: CGSize(width: NotchShape.expandedWidth, height: height),
                       presentation: presentation, togglePin: {}, openSettings: {}, compactWidthChanged: { _ in })
-                .frame(width: NotchShape.expandedWidth, height: NotchShape.expandedHeight)
+                .frame(width: NotchShape.expandedWidth, height: style.height + height)
                 .background(.black)
         }
         func strip(_ style: CompactStyle, at date: Date = now) -> EdgeLight {
@@ -189,7 +190,32 @@ enum VerifyDesign {
                 .background(Color.gray)
         }
         try await capture(dualCompact(cameraScreen), name: "notch-two-codex", output: output)
+        // 1512-point display, camera at 663...848, first status item starting at x = 997.
+        let menu = MenuBarSpace(frame: CGRect(x: 0, y: 0, width: 1512, height: 33), centerX: 755.5)
+        let icon = CGRect(x: 997, y: 0, width: 48, height: 33)
+        let shortMenu = CGRect(x: 327, y: 0, width: 48, height: 33)
+        let longMenu = CGRect(x: 590, y: 0, width: 60, height: 33)
+        let space = menu.availableWidth(applicationMenus: [shortMenu], statusItems: [icon])
+        let readingWidth = ceil(NSHostingView(rootView: dualStrip.minimumReadings).fittingSize.width)
+        precondition(cameraScreen.fits(in: space, pillWidth: 0, readingWidth: readingWidth))
+        precondition(!cameraScreen.fits(in: 285, pillWidth: 0, readingWidth: readingWidth),
+                     "Move below the menu bar instead of hiding account percentages")
+        precondition(!cameraScreen.fits(in: menu.availableWidth(applicationMenus: [longMenu], statusItems: [icon]),
+                                        pillWidth: 0, readingWidth: readingWidth), "Move below the bar when app menus reach the camera")
+        precondition(menu.availableWidth(applicationMenus: [], statusItems: [icon]) == 0,
+                     "Unknown menu positions must keep usage out of the menu bar")
+        var strip = dualStrip
+        strip.availableWidth = space
+        let size = NSHostingView(rootView: strip).fittingSize
+        precondition(menu.centerX + size.width / 2 < icon.minX && size.width > 185,
+                     "Keep readings beside the camera and clear of status items")
+        try await capture(strip.background(.black), name: "notch-crowded", output: output)
         try await capture(dualCompact(flatScreen), name: "pill-two-codex", output: output)
+        let pill = EdgeLight(store: dual, style: flatScreen, now: now, animateHighlights: false)
+        let measured = NSHostingView(rootView: pill).fittingSize.width
+        precondition(flatScreen.fits(in: measured, pillWidth: measured, readingWidth: readingWidth))
+        precondition(!flatScreen.fits(in: measured - 1, pillWidth: measured, readingWidth: readingWidth))
+        try await capture(panel(flatScreen, source: dual, height: 660), name: "panel-short-screen", output: output)
         try await capture(SettingsView.verification(store: dual, tab: .providers), name: "settings-two-codex", output: output)
         try await capture(SettingsView.verification(store: dual, tab: .accounts), name: "settings-accounts", output: output)
         let manual = try profile("studio")

@@ -4,6 +4,9 @@ import QuartzCore
 
 @MainActor @Observable
 final class NotchPresentation {
+    var availableWidth: CGFloat = 0
+    var readingWidth: CGFloat = .infinity
+    var hasAccessibilityAccess = false
     var expanded = false
     var pinned = false
     var animates = false
@@ -58,19 +61,24 @@ final class NotchSurface: NSView {
         return path?.contains(convert(point, from: nil)) == true
     }
 
-    func show(size: CGSize, style: CompactStyle, expanded: Bool, animated: Bool) {
+    func show(compactWidth: CGFloat, detailSize: CGSize, style: CompactStyle, expanded: Bool, animated: Bool) {
         let current = backdrop.presentation()
         let previous = current?.path ?? backdrop.path
         let shadow = current?.shadowOpacity ?? backdrop.shadowOpacity
         let border = outline.presentation()?.opacity ?? outline.opacity
         let scale = window?.backingScaleFactor ?? 2
 
-        var transform = CGAffineTransform(
-            a: 1, b: 0, c: 0, d: -1,
-            tx: (bounds.width - size.width) / 2, ty: bounds.height
-        )
-        guard let target = NotchShape(style: style, progress: expanded ? 1 : 0)
-            .path(in: CGRect(origin: .zero, size: size)).cgPath.copy(using: &transform) else { return }
+        // Keep the same path elements during the morph. Only the portion below the menu bar grows.
+        let target = CGMutablePath()
+        func append(width: CGFloat, height: CGFloat, offset: CGFloat, progress: CGFloat) {
+            let transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1,
+                                              tx: (bounds.width - width) / 2, ty: bounds.height - offset)
+            let rect = CGRect(x: 0, y: 0, width: width, height: height)
+            target.addPath(NotchShape(style: style, progress: progress).path(in: rect).cgPath, transform: transform)
+        }
+        append(width: compactWidth, height: style.height, offset: 0, progress: 0)
+        append(width: expanded ? detailSize.width : compactWidth, height: expanded ? detailSize.height : 0,
+               offset: style.height, progress: 1)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

@@ -38,7 +38,8 @@ Use macOS 14 or later on a Mac with Apple silicon or an Intel processor. Install
 - Use the gear menu to open **Settings…**, **About On pace.**, **Check for Updates…**, or quit.
 - On pace. checks for stable releases at launch and about once a day while running. A dot on the gear shows when an update is available.
 - Open **Update Available** and choose **Install Update**. On pace. verifies the download and lets you install it and relaunch.
-- On a display without a camera notch, a compact notch shape sits at the top edge, within the menu bar's height.
+- By default, usage appears directly below the menu bar. To place it in the menu bar when there’s room, choose **Settings > General > Display > Allow Accessibility…** and enable On pace. in System Settings.
+- On pace. uses Accessibility to measure the active app’s menu positions. It leaves space for status icons and moves below the menu bar if space is tight or the positions aren’t available. Details always open below the indicator.
 - The small `5h` and `wk` labels identify the period beside each percentage. The panel shows the same limit in its ring.
 - A dimmer stretch shows projected usage at reset, and a white tick marks where it ends.
 - In **Settings > Providers**, choose which providers appear in the notch, panel, and history. At least one stays on.

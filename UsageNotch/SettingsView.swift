@@ -14,7 +14,7 @@ struct SettingsView: View {
         case general = "General", providers = "Providers", accounts = "Accounts"
     }
 
-    static let size = CGSize(width: 600, height: 500)
+    static let size = CGSize(width: 600, height: 550)
 
     let store: UsageStore
     let updates: UpdateSettings
@@ -81,10 +81,21 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                if !presentation.hasAccessibilityAccess {
+                    HStack {
+                        Text("Fit usage in the menu bar")
+                        Spacer()
+                        Button("Allow Accessibility…") {
+                            AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+                        }
+                    }
+                }
             } header: {
                 Text("Display")
             } footer: {
-                Text("The screen that shows On pace.")
+                Text(presentation.hasAccessibilityAccess
+                     ? "Usage moves below the menu bar when space is tight."
+                     : "On pace. needs Accessibility access to measure menu positions. Without it, usage stays below the menu bar.")
             }
             updateSection
         }
@@ -125,15 +136,15 @@ struct SettingsView: View {
 
     private var providers: some View {
         let selectedStyle = NSScreen.usageDisplay(in: screens, preferred: store.preferences.preferredDisplay)?.compactStyle
-        let previewStyle: CompactStyle = if let selectedStyle, case .notch = selectedStyle {
-            selectedStyle
-        } else {
-            .previewNotch
-        }
+        let width = presentation.availableWidth
+        let previewStyle = selectedStyle.flatMap {
+            $0.fits(in: width, pillWidth: 0, readingWidth: presentation.readingWidth) ? $0 : nil
+        } ?? .pill
         return VStack(spacing: 0) {
             TimelineView(.periodic(from: .now, by: 5)) { context in
                 VStack(spacing: 0) {
-                    EdgeLight(store: store, style: previewStyle, now: context.date, animateHighlights: false)
+                    EdgeLight(store: store, style: previewStyle, now: context.date, availableWidth: width,
+                              animateHighlights: false)
                         .background(NotchShape(style: previewStyle, progress: 0).fill(.black))
                     Spacer(minLength: 0)
                     Text("Preview")
@@ -158,9 +169,9 @@ struct SettingsView: View {
                     Text("Show in On pace.")
                 } footer: {
                     Text(store.preferences.enabledProviders == [.codex] && store.preferences.accounts.visible.count == 2
-                         ? "At least one provider has to stay on. Each side shows one account."
+                         ? "At least one provider has to stay on. Both accounts appear in the panel."
                          : store.preferences.enabledProviders.count == 1
-                         ? "At least one provider has to stay on. With one on, the other side of the notch shows when its limit resets."
+                         ? "At least one provider has to stay on. With one on, the indicator also shows when its limit resets."
                          : "Turned-off providers are hidden from the notch and the panel.")
                 }
             }

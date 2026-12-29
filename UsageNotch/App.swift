@@ -18,11 +18,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = UsageStore()
     private var notch: NotchPanel?
     private var refreshTimer: Timer?
+    private var menuBarTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         notch = NotchPanel(store: store)
         notch?.installMainMenu()
-        notch?.reposition()
+        notch?.displayChanged()
         notch?.playFirstLaunchMark()
         refresh()
 
@@ -32,26 +33,36 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(wokeUp), name: NSWorkspace.didWakeNotification, object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(menuBarChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil
+        )
         let timer = Timer(timeInterval: 60, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
         timer.tolerance = 2
         RunLoop.main.add(timer, forMode: .common)
         refreshTimer = timer
+        // Status items can appear or move without a screen change (e.g. screen sharing).
+        let menuBarTimer = Timer(timeInterval: 2, target: self, selector: #selector(menuBarChanged), userInfo: nil, repeats: true)
+        menuBarTimer.tolerance = 0.3
+        RunLoop.main.add(menuBarTimer, forMode: .common)
+        self.menuBarTimer = menuBarTimer
         notch?.startUpdates()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         refreshTimer?.invalidate()
+        menuBarTimer?.invalidate()
         store.stopWatching()
         notch?.stopMonitoringMouse()
         CLIConnection.stopAll()
     }
 
-    @objc private func screenChanged() { notch?.reposition() }
+    @objc private func menuBarChanged() { notch?.refreshMenuBar() }
+    @objc private func screenChanged() { notch?.displayChanged() }
     @objc private func refresh() {
         store.refresh()
     }
     @objc private func wokeUp() {
-        notch?.reposition()
+        notch?.displayChanged()
         refresh()
     }
 }
@@ -71,6 +82,8 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     private let updateSettings = UpdateSettings()
     private var updateObservations: [NSKeyValueObservation] = []
     private var placement: Placement?
+    private var measurement: Task<Void, Never>?
+    private var menuOwner: pid_t?
     private var compactWidth: CGFloat = 0
     private var hoverTask: Task<Void, Never>?
     private var displayLink: CADisplayLink?
@@ -118,6 +131,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     }
 
     func stopMonitoringMouse() {
+        measurement?.cancel()
         stopTrackingShape()
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
@@ -136,53 +150,105 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         }
     }
 
-    func reposition() {
-        hoverTask?.cancel()
-        stopTrackingShape()
+    func displayChanged() {
+        presentation.availableWidth = 0
+        reposition()
+        refreshMenuBar()
+    }
+
+    func refreshMenuBar() {
+        measurement?.cancel()
+        presentation.hasAccessibilityAccess = AXIsProcessTrusted()
+        guard presentation.hasAccessibilityAccess, let menu = placement?.menu,
+              let owner = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier else {
+            applyWidth(0)
+            return
+        }
+        if owner != menuOwner {
+            menuOwner = owner
+            applyWidth(0)
+        }
+        measurement = Task { [weak self] in
+            let width = await menu.measure(owner: owner)
+            guard !Task.isCancelled else { return }
+            let current = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
+            self?.applyWidth(current == owner ? width : 0)
+        }
+    }
+
+    private func applyWidth(_ width: CGFloat) {
+        guard presentation.availableWidth != width else { return }
+        presentation.availableWidth = width
+        reposition()
+    }
+
+    private func reposition() {
         guard let screen = NSScreen.usageDisplay(in: NSScreen.screens, preferred: store.preferences.preferredDisplay) else {
             placement = nil
             panel.orderOut(nil)
             return
         }
-        let placement = Placement(screen)
+        let placement = Placement(screen, presentation: presentation, pillWidth: compactWidth)
+        guard placement != self.placement else { return }
+        hoverTask?.cancel()
+        stopTrackingShape()
         self.placement = placement
-        compactWidth = placement.compactStyle.notchWidth ?? 0
+        compactWidth = 0
         inside = false
         presentation.animates = false
-        presentation.expanded = pinned
+        presentation.expanded = pinned || (expanded && opensOnHover)
+        if panel.level != .normal { panel.level = .statusBar }
         panel.setFrame(placement.frame, display: false)
         let host = NotchHostingView(rootView: NotchView(
-            store: store, compactStyle: placement.compactStyle, detailWidth: placement.detailWidth,
+            store: store, compactStyle: placement.compactStyle, detailSize: placement.detailSize,
             presentation: presentation,
             togglePin: { [weak self] in self?.togglePin() },
             openSettings: { [weak self] in self?.settingsMenu() },
-            compactWidthChanged: { [weak self] in self?.updateCompactWidth($0) }
+            compactWidthChanged: { [weak self] in self?.updateCompactWidth($0) },
+            readingWidthChanged: { [weak self] width in
+                guard let self, self.presentation.readingWidth != width else { return }
+                self.presentation.readingWidth = width
+                self.reposition()
+            }
         ))
         host.sizingOptions = []
         surface.install(host)
         showShape(on: placement, animated: false)
         panel.orderFrontRegardless()
         updatePointer()
+        scheduleHover()
     }
 
     private func updateCompactWidth(_ width: CGFloat) {
         guard let placement, width > 0, width != compactWidth else { return }
         compactWidth = width
-        guard !expanded else { return }
+        if case .pill = placement.compactStyle {
+            reposition()
+            guard compactWidth == width else { return }
+        }
         showShape(on: placement, animated: false)
         updatePointer()
     }
 
     private func showShape(on placement: Placement, animated: Bool) {
-        surface.show(size: placement.size(expanded: expanded, compactWidth: compactWidth), style: placement.compactStyle,
+        surface.show(compactWidth: compactWidth, detailSize: placement.detailSize, style: placement.compactStyle,
                      expanded: expanded, animated: animated)
     }
 
     private func updatePointer() {
-        guard placement != nil else { return }
+        guard let placement else { return }
         let screenPoint = NSEvent.mouseLocation
         // A fast move can leave the pointer exactly on the screen's top edge.
         let hit = NSMouseInRect(screenPoint, panel.frame, false) && surface.contains(panel.convertPoint(fromScreen: screenPoint))
+        // Let system popovers open above the pinned panel. Only the strip needs menu-bar level for clicks.
+        if panel.level != .normal {
+            let onStrip = hit && screenPoint.y >= placement.top - placement.compactStyle.height
+            let level: NSWindow.Level = onStrip ? .statusBar : (expanded ? .floating : .mainMenu)
+            if panel.level != level {
+                panel.level = level
+                if onStrip && presentation.hasAccessibilityAccess { refreshMenuBar() }
+            }
+        }
         if panel.ignoresMouseEvents == hit { panel.ignoresMouseEvents = !hit }
         guard inside != hit else { return }
         inside = hit
@@ -289,7 +355,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         hoverTask?.cancel()
         menuOpen = true
         let frame = panel.frame
-        let menuTop = min(frame.maxY - 31, panel.screen?.visibleFrame.maxY ?? frame.maxY) - 8
+        let menuTop = frame.maxY - (placement?.compactStyle.height ?? 0) - 39
         let anchor = NSPoint(x: frame.maxX - NotchShape.shadowSide - 80, y: menuTop)
         menu.popUp(positioning: nil, at: anchor, in: nil)
         menuOpen = false
@@ -337,7 +403,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     }
 
     private func settingsChanged() {
-        reposition()
+        displayChanged()
         if !opensOnHover && !pinned { setExpanded(false) }
         scheduleHover()
     }
@@ -451,34 +517,38 @@ private final class PassivePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private struct Placement {
+private struct Placement: Equatable {
     let centerX: CGFloat
     let top: CGFloat
     let compactStyle: CompactStyle
-    let detailWidth: CGFloat
-
-    func size(expanded: Bool, compactWidth: CGFloat) -> CGSize {
-        expanded
-            ? CGSize(width: detailWidth, height: NotchShape.expandedHeight)
-            : CGSize(width: compactWidth, height: compactStyle.height)
-    }
+    let detailSize: CGSize
+    let menu: MenuBarSpace
 
     var frame: NSRect {
-        let width = detailWidth + 2 * NotchShape.shadowSide
-        let height = NotchShape.expandedHeight + NotchShape.shadowBottom
+        let width = detailSize.width + 2 * NotchShape.shadowSide
+        let height = compactStyle.height + detailSize.height + NotchShape.shadowBottom
         return NSRect(x: centerX - width / 2, y: top - height, width: width, height: height)
     }
 
     @MainActor
-    init(_ screen: NSScreen) {
-        compactStyle = screen.compactStyle
+    init(_ screen: NSScreen, presentation: NotchPresentation, pillWidth: CGFloat) {
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
            right.minX > left.maxX {
             centerX = (left.maxX + right.minX) / 2
         } else {
             centerX = screen.frame.midX
         }
-        detailWidth = min(NotchShape.expandedWidth, screen.frame.width - 20)
-        top = screen.frame.maxY
+        let style = screen.compactStyle
+        let inset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
+        let menuHeight = inset > 0 ? inset : style.height
+        let menuFrame = CGRect(x: screen.frame.minX, y: CGDisplayBounds(CGMainDisplayID()).height - screen.frame.maxY,
+                               width: screen.frame.width, height: menuHeight)
+        menu = MenuBarSpace(frame: menuFrame, centerX: centerX)
+        let belowMenu = !style.fits(in: presentation.availableWidth, pillWidth: pillWidth,
+                                    readingWidth: presentation.readingWidth)
+        compactStyle = belowMenu ? .pill : style
+        top = screen.frame.maxY - (belowMenu ? menuHeight : 0)
+        detailSize = CGSize(width: min(NotchShape.expandedWidth, screen.frame.width - 20),
+                            height: min(NotchShape.expandedHeight, top - screen.frame.minY - compactStyle.height))
     }
 }
