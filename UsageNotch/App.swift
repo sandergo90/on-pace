@@ -19,6 +19,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notch: NotchPanel?
     private var refreshTimer: Timer?
     private var menuBarTimer: Timer?
+    private var statusObservation: (pid: pid_t, observer: AXObserver)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         notch = NotchPanel(store: store)
@@ -45,10 +46,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarTimer.tolerance = 0.3
         RunLoop.main.add(menuBarTimer, forMode: .common)
         self.menuBarTimer = menuBarTimer
+        observeStatusItems()
         notch?.startUpdates()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopObservingStatusItems()
         refreshTimer?.invalidate()
         menuBarTimer?.invalidate()
         store.stopWatching()
@@ -56,7 +59,38 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         CLIConnection.stopAll()
     }
 
-    @objc private func menuBarChanged() { notch?.refreshMenuBar() }
+    @objc private func menuBarChanged() {
+        observeStatusItems()
+        notch?.refreshMenuBar()
+    }
+
+    private func observeStatusItems() {
+        guard #available(macOS 27, *) else { return }
+        let pid = AXIsProcessTrusted() ? MenuBarSpace.statusAgent : nil
+        guard statusObservation?.pid != pid else { return }
+        stopObservingStatusItems()
+        guard let pid else { return }
+        var observer: AXObserver?
+        let result = AXObserverCreate(pid, { _, _, _, _ in
+            MainActor.assumeIsolated {
+                // A single change moves many items. Advance the next check only once per burst.
+                guard let timer = (NSApp.delegate as? AppDelegate)?.menuBarTimer else { return }
+                let soon = Date(timeIntervalSinceNow: 0.05)
+                if timer.fireDate > soon { timer.fireDate = soon }
+            }
+        }, &observer)
+        guard result == .success, let observer,
+              AXObserverAddNotification(observer, AXUIElementCreateApplication(pid),
+                                        kAXMovedNotification as CFString, nil) == .success else { return }
+        statusObservation = (pid, observer)
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    }
+
+    private func stopObservingStatusItems() {
+        guard let statusObservation else { return }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(statusObservation.observer), .commonModes)
+        self.statusObservation = nil
+    }
     @objc private func screenChanged() { notch?.displayChanged() }
     @objc private func refresh() {
         store.refresh()

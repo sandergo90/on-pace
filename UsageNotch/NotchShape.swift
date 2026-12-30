@@ -25,6 +25,11 @@ struct MenuBarSpace: Equatable {
     let frame: CGRect
     let centerX: CGFloat
 
+    @available(macOS 27, *)
+    static var statusAgent: pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first?.processIdentifier
+    }
+
     func availableWidth(applicationMenus: [CGRect], statusItems: [CGRect]) -> CGFloat {
         let visibleMenus = applicationMenus.filter(frame.intersects)
         guard !visibleMenus.isEmpty else { return 0 }
@@ -38,8 +43,17 @@ struct MenuBarSpace: Equatable {
 
     /// Accessibility calls can wait on another app. Keep them off the main thread.
     func measure(owner: pid_t) async -> CGFloat {
-        guard let menus = Self.applicationMenus(owner: owner),
-              let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        guard let menus = Self.applicationMenus(owner: owner), !Task.isCancelled else { return 0 }
+        if #available(macOS 27, *) {
+            // MenuBarAgent draws the status items together. The extras bar spans
+            // the entire group, including icons missing from its AXChildren.
+            guard let agent = Self.statusAgent,
+                  let bar = Self.menuBar(of: agent, attribute: kAXExtrasMenuBarAttribute),
+                  let extras = Self.bounds(of: bar), !extras.isEmpty, frame.intersects(extras) else { return 0 }
+            return availableWidth(applicationMenus: menus, statusItems: [extras])
+        }
+
+        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
         else { return 0 }
         let statusItems = windows.compactMap { window -> CGRect? in
             guard window[kCGWindowLayer as String] as? CGWindowLevel == CGWindowLevelForKey(.statusWindow),
@@ -50,22 +64,32 @@ struct MenuBarSpace: Equatable {
         return availableWidth(applicationMenus: menus, statusItems: statusItems)
     }
 
+    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        AXUIElementSetMessagingTimeout(element, 0.1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func menuBar(of pid: pid_t, attribute name: String) -> AXUIElement? {
+        guard let bar = attribute(AXUIElementCreateApplication(pid), name),
+              CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        return (bar as! AXUIElement)
+    }
+
+    private static func bounds(of element: AXUIElement) -> CGRect? {
+        var frame = CGRect.zero
+        guard let value = attribute(element, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
+              AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
+        return frame
+    }
+
     private static func applicationMenus(owner: pid_t) -> [CGRect]? {
-        let app = AXUIElementCreateApplication(owner)
-        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-            AXUIElementSetMessagingTimeout(element, 0.1)
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-            return value
-        }
-        guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
-              let items = attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+        guard let bar = menuBar(of: owner, attribute: kAXMenuBarAttribute),
+              let items = attribute(bar, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
         var frames: [CGRect] = []
         for item in items {
-            var frame = CGRect.zero
-            guard !Task.isCancelled,
-                  let value = attribute(item, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
-                  AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
+            guard !Task.isCancelled, let frame = bounds(of: item) else { return nil }
             frames.append(frame)
         }
         return frames
