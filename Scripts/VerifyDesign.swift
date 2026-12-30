@@ -198,6 +198,26 @@ enum VerifyDesign {
         let space = menu.availableWidth(applicationMenus: [shortMenu], statusItems: [icon])
         let readingWidth = ceil(NSHostingView(rootView: dualStrip.minimumReadings).fittingSize.width)
         precondition(cameraScreen.fits(in: space, pillWidth: 0, readingWidth: readingWidth))
+        // Dia still exposes its hidden titles through Accessibility on macOS 27.
+        let diaMenus = [CGRect(x: 10, y: 0, width: 34, height: 33),
+                        CGRect(x: 44, y: 0, width: 41, height: 33), longMenu]
+        let hover = menu.widths(applicationMenus: diaMenus, statusItems: [icon], showOnHover: true)
+        precondition(hover.resting == space && !hover.yieldsLeft(width: space, hovering: false),
+                     "Hidden titles should leave both readings beside the camera")
+        precondition(hover.yieldsLeft(width: space, hovering: true),
+                     "Reveal the full application menu without moving the indicator")
+        let open = menu.widths(applicationMenus: diaMenus, statusItems: [icon], showOnHover: true, menuOpen: true)
+        precondition(open.yieldsLeft(width: space, hovering: false),
+                     "Keep the title clear while the pointer is in the dropdown")
+        let overflow = CGRect(x: 850, y: 0, width: 60, height: 33)
+        let wrapped = menu.widths(applicationMenus: diaMenus + [overflow], statusItems: [icon], showOnHover: true)
+        precondition(menu.centerX + wrapped.resting / 2 < overflow.minX,
+                     "Revealed menus beyond the camera must keep their space on the right")
+        let alwaysVisible = menu.widths(applicationMenus: diaMenus, statusItems: [icon], showOnHover: false)
+        precondition(!cameraScreen.fits(in: alwaysVisible.resting, pillWidth: 0, readingWidth: readingWidth))
+        let short = menu.widths(applicationMenus: Array(diaMenus.prefix(2)) + [shortMenu],
+                                statusItems: [icon], showOnHover: true)
+        precondition(!short.yieldsLeft(width: space, hovering: true), "Keep readings visible when the menus fit")
         precondition(!cameraScreen.fits(in: 285, pillWidth: 0, readingWidth: readingWidth),
                      "Move below the menu bar instead of hiding account percentages")
         precondition(!cameraScreen.fits(in: menu.availableWidth(applicationMenus: [longMenu], statusItems: [icon]),

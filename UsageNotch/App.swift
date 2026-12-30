@@ -19,7 +19,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notch: NotchPanel?
     private var refreshTimer: Timer?
     private var menuBarTimer: Timer?
-    private var statusObservation: (pid: pid_t, observer: AXObserver)?
+    private var statusObservation = MenuObservation()
+    private var appObservation = MenuObservation()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         notch = NotchPanel(store: store)
@@ -46,12 +47,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarTimer.tolerance = 0.3
         RunLoop.main.add(menuBarTimer, forMode: .common)
         self.menuBarTimer = menuBarTimer
-        observeStatusItems()
+        observeMenus()
         notch?.startUpdates()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        stopObservingStatusItems()
+        statusObservation.stop()
+        appObservation.stop()
         refreshTimer?.invalidate()
         menuBarTimer?.invalidate()
         store.stopWatching()
@@ -60,37 +62,58 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuBarChanged() {
-        observeStatusItems()
+        observeMenus()
         notch?.refreshMenuBar()
     }
 
-    private func observeStatusItems() {
+    private func observeMenus() {
         guard #available(macOS 27, *) else { return }
-        let pid = AXIsProcessTrusted() ? MenuBarSpace.statusAgent : nil
-        guard statusObservation?.pid != pid else { return }
-        stopObservingStatusItems()
-        guard let pid else { return }
-        var observer: AXObserver?
-        let result = AXObserverCreate(pid, { _, _, _, _ in
-            MainActor.assumeIsolated {
-                // A single change moves many items. Advance the next check only once per burst.
-                guard let timer = (NSApp.delegate as? AppDelegate)?.menuBarTimer else { return }
-                let soon = Date(timeIntervalSinceNow: 0.05)
-                if timer.fireDate > soon { timer.fireDate = soon }
-            }
-        }, &observer)
-        guard result == .success, let observer,
-              AXObserverAddNotification(observer, AXUIElementCreateApplication(pid),
-                                        kAXMovedNotification as CFString, nil) == .success else { return }
-        statusObservation = (pid, observer)
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        let trusted = AXIsProcessTrusted()
+        statusObservation.watch(trusted ? MenuBarSpace.statusAgent : nil, events: [kAXMovedNotification])
+        let owner = trusted && MenuBarSpace.showsMenusOnHover ? NSWorkspace.shared.menuBarOwningApplication : nil
+        appObservation.watch(owner?.processIdentifier, events: [kAXMenuOpenedNotification, kAXMenuClosedNotification])
     }
 
-    private func stopObservingStatusItems() {
-        guard let statusObservation else { return }
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(statusObservation.observer), .commonModes)
-        self.statusObservation = nil
+    private struct MenuObservation {
+        private var current: (pid: pid_t, observer: AXObserver)?
+
+        mutating func watch(_ pid: pid_t?, events: [String]) {
+            guard current?.pid != pid else { return }
+            stop()
+            guard let pid else { return }
+            var observer: AXObserver?
+            let result = AXObserverCreate(pid, { _, _, notification, _ in
+                let moved = notification as String == kAXMovedNotification
+                MainActor.assumeIsolated {
+                    guard let delegate = NSApp.delegate as? AppDelegate else { return }
+                    if moved {
+                        // A single change moves many items. Advance the next check only once per burst.
+                        let soon = Date(timeIntervalSinceNow: 0.05)
+                        if let timer = delegate.menuBarTimer, timer.fireDate > soon { timer.fireDate = soon }
+                    } else {
+                        delegate.notch?.refreshMenuBar()
+                    }
+                }
+            }, &observer)
+            guard result == .success, let observer else { return }
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.1)
+            var registered = false
+            for event in events {
+                if AXObserverAddNotification(observer, app, event as CFString, nil) == .success { registered = true }
+            }
+            guard registered else { return }
+            current = (pid, observer)
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+
+        mutating func stop() {
+            guard let current else { return }
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(current.observer), .commonModes)
+            self.current = nil
+        }
     }
+
     @objc private func screenChanged() { notch?.displayChanged() }
     @objc private func refresh() {
         store.refresh()
@@ -121,6 +144,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     private var menuOwner: pid_t?
     private static let movementKey = "strip-placement"
     private var compactWidth: CGFloat = 0
+    private var menuMeasurement = MenuBarSpace.Measurement.unavailable
     private var hoverTask: Task<Void, Never>?
     private var displayLink: CADisplayLink?
     private var globalMouseMonitor: Any?
@@ -189,6 +213,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
     }
 
     func displayChanged() {
+        menuMeasurement = .unavailable
         presentation.availableWidth = 0
         reposition()
         refreshMenuBar()
@@ -200,7 +225,7 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         guard presentation.hasAccessibilityAccess, let menu = placement?.menu,
               let owner = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier else {
             menuOwner = nil
-            applyWidth(0)
+            applyMeasurement(.unavailable)
             return
         }
         // Yield the menu immediately, but don't lay out an intermediate pill while measuring.
@@ -209,18 +234,24 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
             updatePointer()
         }
         measurement = Task { [weak self] in
-            let width = await menu.measure(owner: owner)
+            let widths = await menu.measure(owner: owner)
             guard let self, !Task.isCancelled else { return }
             let current = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
             self.menuOwner = current == owner ? owner : nil
-            self.applyWidth(current == owner ? width : 0)
-            self.updatePointer()
+            self.applyMeasurement(current == owner ? widths : .unavailable)
         }
     }
 
-    private func applyWidth(_ width: CGFloat) {
-        guard presentation.availableWidth != width else { return }
-        presentation.availableWidth = width
+    private func applyMeasurement(_ widths: MenuBarSpace.Measurement) {
+        defer { updatePointer() }
+        guard menuMeasurement != widths else { return }
+        menuMeasurement = widths
+        // Only a physical camera separates the strip into two independent sides.
+        if case .notch = panel.screen?.compactStyle {
+            presentation.availableWidth = widths.resting
+        } else {
+            presentation.availableWidth = widths.revealed
+        }
         reposition()
     }
 
@@ -294,7 +325,11 @@ private final class NotchPanel: NSObject, @preconcurrency SPUStandardUserDriverD
         let screenPoint = NSEvent.mouseLocation
         // A fast move can leave the pointer exactly on the screen's top edge.
         let inStripRow = screenPoint.y >= placement.top - placement.compactStyle.height
-        let waitingForMenu = menuOwner == nil && !placement.isBelowMenu && inStripRow
+        let inMenu = inStripRow && !placement.isBelowMenu && screenPoint.y <= placement.top
+            && screenPoint.x >= placement.menu.frame.minX && screenPoint.x < placement.menu.frame.maxX
+        let hideLeft = !placement.isBelowMenu && menuMeasurement.yieldsLeft(width: compactWidth, hovering: inMenu)
+        surface.reserveLeftMenu(height: hideLeft ? placement.compactStyle.height : 0)
+        let waitingForMenu = inMenu && menuOwner == nil
         let hit = !waitingForMenu && NSMouseInRect(screenPoint, panel.frame, false)
             && surface.contains(panel.convertPoint(fromScreen: screenPoint))
         // A measured strip stays readable while the system status items slide past.
