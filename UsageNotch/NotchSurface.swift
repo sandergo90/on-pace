@@ -22,6 +22,7 @@ final class NotchSurface: NSView {
     private let silhouetteMask = CAShapeLayer()
     private let clippedContent = NSView()
     private let animationKey = "notch-shape"
+    private var reservedMenu = CGRect.zero
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -56,9 +57,30 @@ final class NotchSurface: NSView {
 
     var isAnimating: Bool { backdrop.animation(forKey: animationKey) != nil }
 
+    // Keep this clip separate from the expanding panel's path animation.
+    func reserveLeftMenu(height: CGFloat) {
+        let rect = height > 0 ? CGRect(x: 0, y: bounds.maxY - height, width: bounds.midX, height: height) : .zero
+        guard rect != reservedMenu else { return }
+        reservedMenu = rect
+        guard !rect.isEmpty else {
+            layer?.mask = nil
+            return
+        }
+        let visible = CGMutablePath()
+        visible.addRect(bounds)
+        visible.addRect(rect)
+        let mask = CAShapeLayer()
+        mask.frame = bounds
+        mask.fillRule = .evenOdd
+        mask.path = visible
+        layer?.mask = mask
+    }
+
     func contains(_ point: NSPoint) -> Bool {
+        let local = convert(point, from: nil)
+        guard !NSMouseInRect(local, reservedMenu, false) else { return false }
         let path = backdrop.presentation()?.path ?? backdrop.path
-        return path?.contains(convert(point, from: nil)) == true
+        return path?.contains(local) == true
     }
 
     func show(compactWidth: CGFloat, detailSize: CGSize, style: CompactStyle, expanded: Bool, animated: Bool) {

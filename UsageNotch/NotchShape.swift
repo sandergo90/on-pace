@@ -25,6 +25,11 @@ struct MenuBarSpace: Equatable {
     let frame: CGRect
     let centerX: CGFloat
 
+    @available(macOS 27, *)
+    static var statusAgent: pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first?.processIdentifier
+    }
+
     func availableWidth(applicationMenus: [CGRect], statusItems: [CGRect]) -> CGFloat {
         let visibleMenus = applicationMenus.filter(frame.intersects)
         guard !visibleMenus.isEmpty else { return 0 }
@@ -36,36 +41,91 @@ struct MenuBarSpace: Equatable {
         return max(0, floor(2 * (clearance - 2)))
     }
 
+    static var showsMenusOnHover: Bool {
+        if #available(macOS 27, *) {
+            return UserDefaults.standard.bool(forKey: "MenuBarShowMenuItemsOnHover")
+        }
+        return false
+    }
+
+    struct Measurement: Equatable {
+        let resting: CGFloat
+        let revealed: CGFloat
+
+        let menuOpen: Bool
+
+        static let unavailable = Self(resting: 0, revealed: 0, menuOpen: false)
+
+        func yieldsLeft(width: CGFloat, hovering: Bool) -> Bool {
+            (hovering || menuOpen) && resting > revealed && width > revealed
+        }
+    }
+
+    func widths(applicationMenus: [CGRect], statusItems: [CGRect], showOnHover: Bool, menuOpen: Bool = false) -> Measurement {
+        let full = availableWidth(applicationMenus: applicationMenus, statusItems: statusItems)
+        // AXVisibleChildren still lists every title when macOS only draws Apple and the app name.
+        // A long menu can continue on the right of the camera. Reserve those titles
+        // in both states because only the left reading yields on hover.
+        let fixed = applicationMenus.enumerated().compactMap { index, item in
+            index < 2 || item.maxX > centerX ? item : nil
+        }
+        let resting = showOnHover ? availableWidth(applicationMenus: fixed, statusItems: statusItems) : full
+        return Measurement(resting: resting, revealed: full, menuOpen: menuOpen)
+    }
+
     /// Accessibility calls can wait on another app. Keep them off the main thread.
-    func measure(owner: pid_t) async -> CGFloat {
-        guard let menus = Self.applicationMenus(owner: owner),
-              let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
-        else { return 0 }
+    func measure(owner: pid_t) async -> Measurement {
+        guard let menuBar = Self.menuBar(of: owner, attribute: kAXMenuBarAttribute),
+              let menus = Self.applicationMenus(in: menuBar), !Task.isCancelled else { return .unavailable }
+        if #available(macOS 27, *) {
+            // MenuBarAgent draws the status items together. The extras bar spans
+            // the entire group, including icons missing from its AXChildren.
+            guard let agent = Self.statusAgent,
+                  let bar = Self.menuBar(of: agent, attribute: kAXExtrasMenuBarAttribute),
+                  let extras = Self.bounds(of: bar), !extras.isEmpty, frame.intersects(extras) else { return .unavailable }
+            guard Self.showsMenusOnHover,
+                  let selected = Self.attribute(menuBar, kAXSelectedChildrenAttribute) as? [AXUIElement] else {
+                return widths(applicationMenus: menus, statusItems: [extras], showOnHover: false)
+            }
+            return widths(applicationMenus: menus, statusItems: [extras], showOnHover: true, menuOpen: !selected.isEmpty)
+        }
+
+        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        else { return .unavailable }
         let statusItems = windows.compactMap { window -> CGRect? in
             guard window[kCGWindowLayer as String] as? CGWindowLevel == CGWindowLevelForKey(.statusWindow),
                   window[kCGWindowOwnerPID as String] as? pid_t != ProcessInfo.processInfo.processIdentifier,
                   let bounds = window[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
             return CGRect(dictionaryRepresentation: bounds as CFDictionary)
         }
-        return availableWidth(applicationMenus: menus, statusItems: statusItems)
+        return widths(applicationMenus: menus, statusItems: statusItems, showOnHover: false)
     }
 
-    private static func applicationMenus(owner: pid_t) -> [CGRect]? {
-        let app = AXUIElementCreateApplication(owner)
-        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-            AXUIElementSetMessagingTimeout(element, 0.1)
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-            return value
-        }
-        guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
-              let items = attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        AXUIElementSetMessagingTimeout(element, 0.1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func menuBar(of pid: pid_t, attribute name: String) -> AXUIElement? {
+        guard let bar = attribute(AXUIElementCreateApplication(pid), name),
+              CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        return (bar as! AXUIElement)
+    }
+
+    private static func bounds(of element: AXUIElement) -> CGRect? {
+        var frame = CGRect.zero
+        guard let value = attribute(element, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
+              AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
+        return frame
+    }
+
+    private static func applicationMenus(in bar: AXUIElement) -> [CGRect]? {
+        guard let items = attribute(bar, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
         var frames: [CGRect] = []
         for item in items {
-            var frame = CGRect.zero
-            guard !Task.isCancelled,
-                  let value = attribute(item, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
-                  AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
+            guard !Task.isCancelled, let frame = bounds(of: item) else { return nil }
             frames.append(frame)
         }
         return frames
